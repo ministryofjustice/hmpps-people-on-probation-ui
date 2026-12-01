@@ -1,0 +1,46 @@
+{% extends "../../partials/layout.njk" %}
+{% from "govuk/components/table/macro.njk" import govukTable %}
+{% from "govuk/components/back-link/macro.njk" import govukBackLink %}
+{% from "govuk/components/pagination/macro.njk" import govukPagination %}
+{% from "govuk/components/error-summary/macro.njk" import govukErrorSummary %}
+{% from "govuk/components/inset-text/macro.njk" import govukInsetText %}
+
+{% set pageTitle = list.title + " – Service metrics – Check your probation account – GOV.UK" %}
+{% set currentPage = "admin-metrics" %}
+
+{% block breadcrumb %}
+  {{ govukBackLink({ text: "Back to service metrics", href: backHref }) }}
+{% endblock %}
+
+{% block content %}
+  <span class="govuk-caption-l">Service metrics</span>
+  <h1 class="govuk-heading-l">{{ list.title }}</h1>
+  {% if error %}
+    {{ govukErrorSummary({ titleText: "There is a problem", errorList: [{ text: error, href: backHref }] }) }}
+  {% else %}
+    {% if allTime %}
+      <p class="govuk-body">Period: all time. Data generated at {{ generatedAt }} (Europe/London).</p>
+      <p class="govuk-body"><a class="govuk-link" href="{{ toggleHref }}">Show records from {{ from | metricsDate }} to {{ to | metricsDate }} only</a></p>
+    {% else %}
+      <p class="govuk-body">Period: {{ from | metricsDate }} to {{ to | metricsDate }} (inclusive). Data generated at {{ generatedAt }} (Europe/London).</p>
+      <p class="govuk-body"><a class="govuk-link" href="{{ toggleHref }}">Show records from all time</a></p>
+    {% endif %}
+    <p class="govuk-body">{{ list.description }}</p>
+    <p class="govuk-body">Probation office details added shows whether we have added probation office details for the practitioner who sent the invite.</p>
+    {% if unavailable %}
+      {{ govukInsetText({ text: list.title + " could not be loaded. Try again later." }) }}
+    {% elif total == 0 %}
+      <p class="govuk-body">There are no records for this period.</p>
+    {% else %}
+      {% if lastRecord < firstRecord %}
+        <p class="govuk-body">There are no records on this page. <a class="govuk-link" href="{{ firstPageHref }}">Go to the first page</a>.</p>
+      {% else %}
+        <p class="govuk-body" aria-live="polite">Showing {{ firstRecord | metricsNumber }} to {{ lastRecord | metricsNumber }} of {{ total | metricsNumber }} records.</p>
+        <div class="app-metrics-table" role="region" aria-label="{{ table.caption }}" tabindex="0">
+          {{ govukTable(table) }}
+        </div>
+      {% endif %}
+      {% if pagination %}{{ govukPagination(pagination) }}{% endif %}
+    {% endif %}
+  {% endif %}
+{% endblock %}

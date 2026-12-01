@@ -8,7 +8,7 @@
    session this admin actually started via /admin/search (previewedByAdmin)
    should. Off /admin pages (adminUser unset) any citizen session counts, as
    before. #}
-{% if user and (not adminUser or user.previewedByAdmin) %}
+{% if currentPage !== "admin-auth-error" and user and (not adminUser or user.previewedByAdmin) %}
   {# Home is always the dashboard at /. When the chatbot is enabled an "AI assistant" item
      is added below it — the only way into the chat page. #}
   {% set citizenNav = [
@@ -40,16 +40,29 @@
     navigation: citizenNav
   }) }}
 {% elif adminUser %}
+  {% set adminNav = [] %}
+  {% if currentPage !== "admin-auth-error" %}
+    {% set adminNav = [
+      { href: "/admin/search", text: "Search for a person", active: currentPage === "admin-search" }
+    ] %}
+    {% if features.documents %}
+      {% set adminNav = adminNav.concat([
+        { href: "/admin/documents/upload", text: "Upload a document", active: currentPage and currentPage.indexOf("admin-document-") === 0 }
+      ]) %}
+    {% endif %}
+    {% if features.metricsDashboard %}
+      {% set adminNav = adminNav.concat([
+        { href: "/admin/metrics", text: "Service metrics", active: currentPage === "admin-metrics" }
+      ]) %}
+    {% endif %}
+    {% set adminNav = adminNav.concat([
+      { href: "/admin/sign-out", text: "Sign out", active: false }
+    ]) %}
+  {% endif %}
   {{ govukServiceNavigation({
     serviceName: "Check your probation account",
     serviceUrl: "/admin/search",
-    navigation: [
-      {
-        href: "/admin/sign-out",
-        text: "Sign out",
-        active: false
-      }
-    ]
+    navigation: adminNav
   }) }}
 {% else %}
   {{ govukServiceNavigation({

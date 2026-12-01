@@ -6,7 +6,11 @@ import buildOneLoginAuthorizeUrl from '../auth/oneLoginAuthorize'
 import { getOneLoginPublicJwk } from '../auth/oneLoginKeys'
 import { getPeopleOnProbationService } from '../services/peopleOnProbationService'
 import { trackServerAnalyticsEvent } from '../services/analyticsService'
-import { appSessionCookieName } from '../auth/cookies'
+import { appSessionCookieName, oneLoginTransactionCookieName } from '../auth/cookies'
+import { authenticateOneLoginCallback } from '../auth/oneLoginToken'
+import { createOneLoginTransaction, saveOneLoginTransaction } from '../auth/loginTransactionStore'
+import setUpWebSession from './setUpWebSession'
+import type { AnalyticsDevice } from '../utils/analyticsDevice'
 import {
   createAuthenticatedUserSession,
   saveAuthenticatedUserSession,
@@ -83,9 +87,15 @@ describe('setUpAuthentication', () => {
     })
   })
 
-  function buildApp() {
+  function buildApp(analyticsDevice?: AnalyticsDevice) {
     const app = express()
     app.use(cookieParser())
+    app.use(setUpWebSession())
+    app.post('/device', (req, res) => {
+      req.session.analyticsDevice = analyticsDevice
+      res.sendStatus(204)
+    })
+    app.get('/device', (req, res) => res.json(req.session.analyticsDevice ?? null))
     app.use((_req, res, next) => {
       res.render = (_view: string) => res.send('ok')
       next()
@@ -93,6 +103,124 @@ describe('setUpAuthentication', () => {
     app.use(setUpAuthentication())
     return app
   }
+
+  describe('GET /sign-in/callback device analytics', () => {
+    const device: AnalyticsDevice = {
+      deviceType: 'mobile',
+      os: { name: 'Android', version: '16' },
+      deviceModel: 'Pixel',
+      browser: { name: 'Chrome' },
+    }
+
+    beforeEach(() => {
+      jest.mocked(authenticateOneLoginCallback).mockResolvedValue({
+        userId: 'one-login-user',
+        idToken: 'id-token',
+        email: 'user@example.com',
+        phoneNumber: undefined,
+        displayName: undefined,
+      })
+      const registeredUser = { id: 'registered-user-id', personReference: 'X123456', status: 'ACTIVE' }
+      mockedGetPeopleOnProbationService.mockReturnValue({
+        getCurrentRegisteredUser: jest.fn().mockResolvedValue(registeredUser),
+        completeOneLoginRegistration: jest.fn().mockResolvedValue(registeredUser),
+      } as unknown as ReturnType<typeof getPeopleOnProbationService>)
+    })
+
+    it('attaches stashed details only to the first successful login and clears the web session', async () => {
+      const agent = request.agent(buildApp(device))
+      await agent.post('/device').expect(204)
+      const signIn = async () => {
+        const transaction = createOneLoginTransaction()
+        await saveOneLoginTransaction(transaction)
+        await agent
+          .get('/sign-in/callback')
+          .query({ code: 'code', state: transaction.state })
+          .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
+          .expect(302)
+          .expect('Location', '/welcome?returnTo=%2F')
+      }
+      await signIn()
+      await signIn()
+
+      const logins = mockedTrackServerAnalyticsEvent.mock.calls
+        .map(([event]) => event)
+        .filter(event => event.eventName === 'login_succeeded')
+      expect(logins).toHaveLength(2)
+      expect(logins[0]).toMatchObject({
+        deviceType: 'mobile',
+        properties: { registeredUserStatus: 'ACTIVE', os: device.os, deviceModel: 'Pixel', browser: device.browser },
+      })
+      expect(logins[1]).not.toHaveProperty('deviceType')
+      expect(logins[1].properties).toEqual({ registeredUserStatus: 'ACTIVE' })
+      await agent.get('/device').expect('null')
+
+      const sessionStarts = mockedTrackServerAnalyticsEvent.mock.calls
+        .map(([event]) => event)
+        .filter(event => event.eventName === 'session_started')
+      expect(sessionStarts).toHaveLength(2)
+      sessionStarts.forEach(event => {
+        expect(event).not.toHaveProperty('deviceType')
+        expect(event.properties).toBeUndefined()
+      })
+    })
+
+    it('sends login_succeeded without device fields when JavaScript did not capture them', async () => {
+      const transaction = createOneLoginTransaction()
+      await saveOneLoginTransaction(transaction)
+      await request(buildApp())
+        .get('/sign-in/callback')
+        .query({ code: 'code', state: transaction.state })
+        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
+        .expect(302)
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
+        eventName: 'login_succeeded',
+        sessionId: transaction.id,
+        pagePath: '/sign-in/callback',
+        userId: 'registered-user-id',
+        properties: { registeredUserStatus: 'ACTIVE' },
+      })
+    })
+
+    it('never attaches device fields to registration and discards the stash after success', async () => {
+      const agent = request.agent(buildApp(device))
+      await agent.post('/device').expect(204)
+      const transaction = createOneLoginTransaction(undefined, 'invite-token')
+      await saveOneLoginTransaction(transaction)
+      await agent
+        .get('/sign-in/callback')
+        .query({ code: 'code', state: transaction.state })
+        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
+        .expect(302)
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
+        eventName: 'registration_succeeded',
+        sessionId: transaction.id,
+        pagePath: '/sign-in/callback',
+        userId: 'registered-user-id',
+        properties: { registeredUserStatus: 'ACTIVE' },
+      })
+      await agent.get('/device').expect('null')
+    })
+
+    it('retains the stashed details when sign-in fails so the visitor can retry', async () => {
+      const agent = request.agent(buildApp(device))
+      await agent.post('/device').expect(204)
+      const transaction = createOneLoginTransaction()
+      await saveOneLoginTransaction(transaction)
+      await agent
+        .get('/sign-in/callback')
+        .query({ error: 'access_denied' })
+        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
+        .expect(302)
+      await agent.get('/device').expect(device)
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: 'login_failed',
+          properties: { failureReason: 'callback_error_or_missing_params' },
+        }),
+      )
+    })
+  })
 
   describe('GET /session-timeout', () => {
     it('renders the session-timeout page when there is no app session cookie', async () => {

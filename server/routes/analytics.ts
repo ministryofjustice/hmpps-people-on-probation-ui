@@ -4,6 +4,7 @@ import logger from '../../logger'
 import { postAnalyticsEvent, type AnalyticsEvent, type AnalyticsEventName } from '../services/analyticsService'
 import { getAppSessionCookie, getAdminPreviewSessionCookie } from '../auth/cookies'
 import { getAuthenticatedUserSession } from '../auth/sessionStore'
+import { sanitiseAnalyticsDevice, withoutDeviceProperties } from '../utils/analyticsDevice'
 
 // The client never sends sessionId — the server is the only party that can
 // resolve the real authenticated session (the cookie is httpOnly) or be
@@ -35,7 +36,6 @@ function isValidEvent(value: unknown): value is IncomingAnalyticsEvent {
     isValidEventName(event.eventName) &&
     typeof event.occurredAt === 'string' &&
     typeof event.application === 'string' &&
-    typeof event.deviceType === 'string' &&
     typeof event.pagePath === 'string'
   )
 }
@@ -45,7 +45,8 @@ function isValidEvent(value: unknown): value is IncomingAnalyticsEvent {
  * matches the backend's POST /v1/analytics/events contract, which takes a
  * single event object as the request body. Mounted
  * ahead of CSRF protection in app.ts (see comment there) since this is a
- * fire-and-forget telemetry sink, not a session-mutating action, and needs
+ * fire-and-forget telemetry sink that only stashes allowlisted device
+ * categories before sign-in, and needs
  * to accept navigator.sendBeacon() requests which cannot carry a CSRF token.
  */
 export default function analyticsRoutes(): Router {
@@ -93,15 +94,18 @@ export default function analyticsRoutes(): Router {
     const session = appSessionCookie ? await getAuthenticatedUserSession(appSessionCookie) : null
 
     const userId = session?.registeredUserDetails?.id
+    if (!session && req.session && !req.session.analyticsDevice) {
+      const device = sanitiseAnalyticsDevice(event.deviceType, event.properties)
+      if (device) req.session.analyticsDevice = device
+    }
 
     const enrichedEvent: AnalyticsEvent = {
       eventId: event.eventId,
       eventName: event.eventName,
       occurredAt: event.occurredAt,
       application: event.application,
-      deviceType: event.deviceType,
       pagePath: event.pagePath,
-      properties: event.properties,
+      properties: withoutDeviceProperties(event.properties),
       sessionId: session?.id ?? 'unauthenticated',
       ...(userId ? { userId } : {}),
     }

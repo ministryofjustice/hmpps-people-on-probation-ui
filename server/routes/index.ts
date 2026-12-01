@@ -25,6 +25,7 @@ import chatbotRoutes from './chatbot'
 import expectationsRoutes from './expectations'
 import feedbackRoutes from './feedback'
 import adminRoutes from './admin'
+import adminMetricsRoutes from './adminMetrics'
 import documentsRoutes from './documents'
 import adminDocumentsRoutes from './adminDocuments'
 import setUpAdminAuthentication from '../middleware/setUpAdminAuthentication'
@@ -119,7 +120,9 @@ export default function routes(services: Services): Router {
   // session above (res.locals.user). See server/middleware/
   // setUpAdminAuthentication.ts and server/routes/admin.ts.
   if (config.features.adminPreview) {
-    router.use('/admin', setUpAdminAuthentication(services), adminRoutes(services))
+    router.use('/admin', setUpAdminAuthentication(services))
+    router.use('/admin/metrics', adminMetricsRoutes(services))
+    router.use('/admin', adminRoutes(services))
     // setUpAdminAuthentication is already mounted for the whole /admin/* prefix above - it
     // doesn't need mounting again here, and doing so would register a second, unreachable set
     // of sign-in/callback/sign-out routes under /admin/documents (the OAuth callbackURL is

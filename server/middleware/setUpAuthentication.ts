@@ -510,11 +510,20 @@ export default function setUpAuthentication(auditService?: AuditService): Router
         isRegistration ? 'User registration completed' : 'User signed in',
       )
 
+      const analyticsDevice = !isRegistration ? req.session?.analyticsDevice : undefined
+      if (req.session) delete req.session.analyticsDevice
+
       trackServerAnalyticsEvent({
         eventName: isRegistration ? 'registration_succeeded' : 'login_succeeded',
         sessionId: transactionId,
         pagePath: req.path,
-        properties: { registeredUserStatus: registeredUserDetails.status },
+        ...(analyticsDevice?.deviceType ? { deviceType: analyticsDevice.deviceType } : {}),
+        properties: {
+          registeredUserStatus: registeredUserDetails.status,
+          ...(analyticsDevice?.os ? { os: analyticsDevice.os } : {}),
+          ...(analyticsDevice?.deviceModel ? { deviceModel: analyticsDevice.deviceModel } : {}),
+          ...(analyticsDevice?.browser ? { browser: analyticsDevice.browser } : {}),
+        },
         userId: registeredUserDetails.id,
       })
 

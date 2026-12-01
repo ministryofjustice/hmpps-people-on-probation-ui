@@ -1,0 +1,85 @@
+{% extends "../../partials/layout.njk" %}
+{% from "govuk/components/table/macro.njk" import govukTable %}
+{% from "govuk/components/tabs/macro.njk" import govukTabs %}
+{% from "govuk/components/details/macro.njk" import govukDetails %}
+{% from "govuk/components/select/macro.njk" import govukSelect %}
+{% from "govuk/components/button/macro.njk" import govukButton %}
+{% from "govuk/components/error-summary/macro.njk" import govukErrorSummary %}
+{% from "govuk/components/inset-text/macro.njk" import govukInsetText %}
+
+{% set pageTitle = "Service metrics – Check your probation account – GOV.UK" %}
+{% set currentPage = "admin-metrics" %}
+
+{% macro tables(items) %}
+  {% for table in items %}
+    <div class="app-metrics-table" role="region" aria-label="{{ table.caption }}" tabindex="0">
+      {{ govukTable(table) }}
+    </div>
+  {% endfor %}
+{% endmacro %}
+
+{% block content %}
+  <h1 class="govuk-heading-l">Service metrics</h1>
+  <p class="govuk-body">Data generated at {{ generatedAt }} (Europe/London).</p>
+  {% if error %}
+    {{ govukErrorSummary({
+      titleText: "There is a problem",
+      errorList: [{ text: error, href: "#monthFrom" }]
+    }) }}
+  {% endif %}
+  {% set filterForm %}
+    <form method="get" action="/admin/metrics" novalidate>
+      <fieldset class="govuk-fieldset">
+        <legend class="govuk-fieldset__legend govuk-fieldset__legend--s">Filter date</legend>
+        <div class="app-filter-row">
+          {{ govukSelect({
+            id: "monthFrom", name: "monthFrom", label: { text: "From month" },
+            items: fromMonthOptions, errorMessage: { text: error } if error else undefined
+          }) }}
+          {{ govukSelect({
+            id: "monthTo", name: "monthTo", label: { text: "To month" }, items: toMonthOptions
+          }) }}
+        </div>
+      </fieldset>
+      <div class="govuk-button-group">
+        {{ govukButton({ text: "Apply filters" }) }}
+        <a class="govuk-link" href="/admin/metrics">Reset filters</a>
+      </div>
+    </form>
+  {% endset %}
+  {{ govukDetails({ summaryText: "Filter data", html: filterForm, open: error or filtersApplied }) }}
+  {% if not error %}
+    <p class="govuk-body">Selected range: {{ from | metricsDate }} to {{ to | metricsDate }} (inclusive).</p>
+    <h2 class="govuk-heading-m">Key figures</h2>
+    <ul class="app-stat-cards" role="list">
+      {% for card in cards %}
+        <li class="app-stat-card">
+          <p class="govuk-body govuk-!-margin-bottom-0">
+            <span class="app-stat-card__value govuk-heading-m govuk-!-margin-bottom-2">{{ card.value }}</span>
+            {{ card.text }}
+          </p>
+        </li>
+      {% endfor %}
+    </ul>
+    <h2 class="govuk-heading-m">Detailed metrics</h2>
+    {% set tabs = [] %}
+    {% for section in sections %}
+      {% set panel %}
+        <h3 class="govuk-heading-m">{{ "Sign-ins by device" if section.id === "devices" else section.label }}</h3>
+        {% if section.unavailable %}
+          {{ govukInsetText({ text: section.label + " data could not be loaded. Try again later." }) }}
+        {% else %}
+          {% if section.description %}<p class="govuk-body">{{ section.description }}</p>{% endif %}
+          {{ tables(section.tables) }}
+          {% for detail in section.details %}
+            {% set detailHtml %}{{ tables(detail.tables) }}{% endset %}
+            {{ govukDetails({ summaryText: detail.summary, html: detailHtml }) }}
+          {% endfor %}
+        {% endif %}
+      {% endset %}
+      {% set _ = tabs.push({ label: section.label, id: section.id, panel: { html: panel } }) %}
+    {% endfor %}
+    {{ govukTabs({ items: tabs }) }}
+  {% endif %}
+  {{ govukInsetText({ text: "Uptime, downtime, page load time, error rate and heat maps come from other monitoring tools and are not included here." }) }}
+{% endblock %}

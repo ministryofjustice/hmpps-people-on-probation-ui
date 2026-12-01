@@ -4,6 +4,7 @@ import config from '../config'
 import logger from '../../logger'
 import { getPeopleOnProbationService } from './peopleOnProbationService'
 import type { AnalyticsEvent, AnalyticsEventName } from '../data/peopleOnProbationApiClient'
+import { withoutDeviceProperties } from '../utils/analyticsDevice'
 
 export type { AnalyticsEvent, AnalyticsEventName, AnalyticsDeviceType } from '../data/peopleOnProbationApiClient'
 
@@ -52,6 +53,7 @@ export function trackServerAnalyticsEvent(params: {
   sessionId?: string
   pagePath: string
   properties?: Record<string, unknown>
+  deviceType?: AnalyticsEvent['deviceType']
   userId?: string
 }): void {
   const event: AnalyticsEvent = {
@@ -65,12 +67,9 @@ export function trackServerAnalyticsEvent(params: {
     sessionId: params.sessionId ?? randomUUID(),
     userId: params.userId,
     application: APPLICATION_NAME,
-    // Server-originated events don't have access to the browser's device
-    // characteristics; the client-side instrumentation covers deviceType
-    // breakdowns for page_viewed/page_exited/session_started instead.
-    deviceType: 'unknown',
+    ...(params.eventName === 'login_succeeded' && params.deviceType ? { deviceType: params.deviceType } : {}),
     pagePath: params.pagePath,
-    properties: params.properties,
+    properties: params.eventName === 'login_succeeded' ? params.properties : withoutDeviceProperties(params.properties),
   }
 
   postAnalyticsEvent(event).catch(err => logger.warn({ err }, 'Failed to track server analytics event'))

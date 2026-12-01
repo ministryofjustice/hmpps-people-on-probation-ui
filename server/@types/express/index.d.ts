@@ -1,8 +1,10 @@
 import type { AuthenticatedUserSession } from '../../auth/sessionStore'
+import type { AnalyticsDevice } from '../../utils/analyticsDevice'
 
 export declare module 'express-session' {
   interface SessionData {
     returnTo: string
+    analyticsDevice?: AnalyticsDevice
   }
 }
 

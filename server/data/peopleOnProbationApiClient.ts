@@ -2,6 +2,19 @@ import { RestClient, asSystem } from '@ministryofjustice/hmpps-rest-client'
 import type { AuthenticationClient } from '@ministryofjustice/hmpps-auth-clients'
 import logger from '../../logger'
 import config from '../config'
+import type {
+  MetricsQuery,
+  LoginMetricsResponse,
+  InviteMetricsResponse,
+  SessionMetricsResponse,
+  PageMetricsResponse,
+  InteractionMetricsResponse,
+  DeviceMetricsResponse,
+  DetailsQuery,
+  InviteDetailGroup,
+  InviteDetailsResponse,
+  UserDetailsResponse,
+} from './model/metrics'
 
 export interface PersonNameResponse {
   forename: string
@@ -366,7 +379,7 @@ export type AnalyticsEvent = {
   sessionId: string
   userId?: string
   application: string
-  deviceType: AnalyticsDeviceType
+  deviceType?: AnalyticsDeviceType
   pagePath: string
   properties?: Record<string, unknown>
 }
@@ -380,6 +393,51 @@ export interface PeopleOnProbationApiErrorResponse {
 }
 
 export default class PeopleOnProbationApiClient extends RestClient {
+  getLoginMetrics(query: MetricsQuery = {}) {
+    return this.get<LoginMetricsResponse>({ path: '/v1/metrics/logins', query: { ...query } }, asSystem())
+  }
+
+  getInviteMetrics(query: MetricsQuery = {}) {
+    return this.get<InviteMetricsResponse>({ path: '/v1/metrics/invites', query: { ...query } }, asSystem())
+  }
+
+  getSessionMetrics(query: MetricsQuery = {}) {
+    return this.get<SessionMetricsResponse>({ path: '/v1/metrics/sessions', query: { ...query } }, asSystem())
+  }
+
+  getPageMetrics(query: MetricsQuery & { limit?: number } = {}) {
+    return this.get<PageMetricsResponse>({ path: '/v1/metrics/pages', query: { ...query } }, asSystem())
+  }
+
+  getInteractionMetrics(query: MetricsQuery & { limit?: number } = {}) {
+    return this.get<InteractionMetricsResponse>({ path: '/v1/metrics/interactions', query: { ...query } }, asSystem())
+  }
+
+  getDeviceMetrics(query: MetricsQuery = {}) {
+    return this.get<DeviceMetricsResponse>({ path: '/v1/metrics/devices', query: { ...query } }, asSystem())
+  }
+
+  getRegisteredUserDetails(query: DetailsQuery = {}) {
+    return this.get<UserDetailsResponse>(
+      { path: '/v1/metrics/logins/registered-users', query: { ...query } },
+      asSystem(),
+    )
+  }
+
+  getUsersLoggedInDetails(query: DetailsQuery = {}) {
+    return this.get<UserDetailsResponse>(
+      { path: '/v1/metrics/logins/users-logged-in', query: { ...query } },
+      asSystem(),
+    )
+  }
+
+  getInviteDetails(group: InviteDetailGroup, query: DetailsQuery = {}) {
+    return this.get<InviteDetailsResponse>(
+      { path: '/v1/metrics/invites/details', query: { ...query, group } },
+      asSystem(),
+    )
+  }
+
   constructor(authenticationClient: AuthenticationClient) {
     super('People on Probation API', config.apis.peopleOnProbationApi, logger, authenticationClient)
   }

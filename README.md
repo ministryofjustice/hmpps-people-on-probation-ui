@@ -81,6 +81,32 @@ The app will be available at [http://localhost:3000](http://localhost:3000).
 
 ## Environment variables
 
+### Service metrics
+
+The admin-only dashboard is at `/admin/metrics`, protected by the same access
+guard as admin search. Enable it with `FEATURE_METRICS_DASHBOARD=true` and
+`FEATURE_ADMIN_PREVIEW=true`. Metrics are enabled in dev only by default.
+For local data, run the People on Probation API on port 8080 and use its
+`scripts/local/seed-metrics-data.sh` script. The dashboard reads six metrics
+endpoints using the system token; a failed endpoint leaves other sections available.
+
+The month filter defaults to the last 12 calendar months, including the current
+month, and accepts at most 24 months. Dates and generated times use Europe/London.
+Device breakdowns count anonymous sign-ins, not people.
+
+Each count in the Logins and Invites summaries links to
+`/admin/metrics/records/:list`, which lists the individual people or invites
+behind that number for the same month range, 20 per page. Each list can also
+show records from all time (`allTime=true`), still paginated. Rows include the
+CRN, who sent the invite, key dates, logins for users, reminders sent, whether
+probation office details have been added for the practitioner who sent the
+invite, and whether a court order has been uploaded for the person. Opening a
+list sends an `ADMIN_METRICS_RECORDS_VIEWED` audit event.
+
+Record user-facing production launches in [RELEASE_NOTES.md](./RELEASE_NOTES.md),
+including the date a feature flag was enabled rather than just its merge date.
+The file is validated once at startup and displayed alongside monthly usage.
+
 All variables are configured in `.env` (copy from `.env.example`). The key ones are:
 
 | Variable | Description | Default |
@@ -165,6 +191,7 @@ Authentication audit events are emitted once GOV.UK One Login has identified the
 | `ADMIN_PREVIEW_STARTED` | A CRN search succeeded and a preview session was created | CRN |
 | `ADMIN_PREVIEW_ENDED` | An admin ended an active preview session | CRN |
 | `ADMIN_DOCUMENT_UPLOADED` | An admin confirmed a document upload for a CRN (see [Documents](#documents)) | CRN |
+| `ADMIN_METRICS_RECORDS_VIEWED` | An admin opened a service metrics record list (see [Service metrics](#service-metrics)) | Absent (details hold the list, range, page and record count) |
 
 Pre-identity failures, such as a missing One Login transaction cookie or state mismatch, are logged by the app but are not sent as audit events because the service cannot reliably identify `who` performed the action.
 
@@ -227,7 +254,9 @@ If you hit HMPPS Auth's own "Access denied" page mid-flow despite following the 
 
 ## Analytics device details
 
-Every `page_viewed` analytics event records the person's device in `properties`. This shows what devices people use and how old they are. The values are worked out in the browser by `assets/js/lib/analytics/deviceInfo.ts`:
+Device details are counted anonymously once per successful sign-in, only on `login_succeeded`. Before sign-in, the browser sends a detection `page_viewed` event to the analytics proxy, which stashes allowlisted categories once in the Redis-backed web session and strips all device fields before forwarding the event. The One Login callback attaches the stash to `login_succeeded` and deletes it. Registration, session and authenticated browser events never carry device details.
+
+The values are worked out in `assets/js/lib/analytics/deviceInfo.ts`:
 
 - Chrome, Edge and Samsung Internet give the real OS version and device model through Client Hints (`navigator.userAgentData.getHighEntropyValues`).
 - Other browsers fall back to the user-agent string.
@@ -235,17 +264,16 @@ Every `page_viewed` analytics event records the person's device in `properties`.
 ```json
 {
   "os": { "name": "Android", "version": "14" },
-  "browser": { "name": "Chrome", "version": "130" },
-  "deviceModel": "Pixel 7a",
-  "screenWidth": 412, "screenHeight": 915, "pixelRatio": 2.63,
-  "viewportWidth": 412, "viewportHeight": 780,
-  "connectionType": "4g", "saveData": false
+  "browser": { "name": "Chrome" },
+  "deviceModel": "Pixel 7a"
 }
 ```
 
-When a value isn't known, it's left out of the event rather than sent as `null`. `deviceType` is a separate top-level field on every event.
+When a value isn't known, it's left out rather than sent as `null`. `deviceType` is an optional top-level field on `login_succeeded` only (`desktop`, `tablet`, `mobile` or `unknown`). Without browser detection, the login is sent without device fields and counted as unknown. OS and browser names and device models are capped at 100 characters; OS versions at 50. Browser versions, screen/viewport dimensions and connection details are not sent.
 
-### What is recorded for each device
+### Browser detection capabilities
+
+The table describes local detection. Only the browser **name**, never its version, is sent with the sign-in.
 
 | Scenario | `deviceType` | `os` | `browser` | `deviceModel` |
 |---|---|---|---|---|
@@ -271,12 +299,7 @@ When a value isn't known, it's left out of the event rather than sent as `null`.
 
 All versions are major versions only, for example `17` rather than `17.4`.
 
-Every scenario also records:
-
-- `screenWidth`, `screenHeight` and `pixelRatio`.
-- `viewportWidth` and `viewportHeight`.
-- `referrerPath`, but only when the person came from another page of this service.
-- `connectionType` and `saveData`, but only in Chrome, Edge, Samsung Internet and Opera. They're never recorded on Safari or Firefox, so no iPhone or iPad records them.
+Ordinary page views still record `referrerPath` when the person came from another page of this service, independently of device detection.
 
 ### Why some values are missing
 
@@ -290,7 +313,7 @@ Every scenario also records:
 - **iPhone and iPad models:** Apple doesn't expose the exact model to websites, so only the family is recorded (`iPhone` or `iPad`).
 - **Chrome, Firefox and Edge on iOS** aren't frozen. They send their own user-agent with the real iOS version, e.g. `OS 27_1`.
 - **iPads in desktop mode** are told apart from Macs by their touch screen (`navigator.maxTouchPoints > 1`).
-- **Events sent by the server** (sign-in, registration, `session_started`) record `deviceType: "unknown"` and no device details.
+- **JavaScript disabled or detection unavailable:** `login_succeeded` omits device fields; the API counts this sign-in as unknown. Other server events always omit device details.
 
 ## Documents
 

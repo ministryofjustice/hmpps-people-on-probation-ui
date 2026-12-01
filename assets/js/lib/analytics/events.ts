@@ -1,4 +1,4 @@
-import { detectDeviceType, type AnalyticsDeviceType } from './deviceType'
+import type { AnalyticsDeviceType } from './deviceType'
 
 export type AnalyticsEventName =
   | 'page_viewed'
@@ -23,7 +23,7 @@ export type AnalyticsEvent = {
   sessionId?: string
   userId?: string
   application: string
-  deviceType: AnalyticsDeviceType
+  deviceType?: AnalyticsDeviceType
   pagePath: string
   properties?: Record<string, unknown>
 }
@@ -83,7 +83,6 @@ export function createEvent(
     eventName,
     occurredAt: context.now().toISOString(),
     application: context.application,
-    deviceType: detectDeviceType(context.userAgent, context.maxTouchPoints),
     pagePath: context.pagePath,
     properties: mergedProperties,
   }
