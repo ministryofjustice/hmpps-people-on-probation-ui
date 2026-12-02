@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { Router } from 'express'
 import config from '../config'
 import adminAccessGuard from '../auth/adminAccessGuard'
@@ -103,7 +105,14 @@ export default function adminMetricsRoutes(services: {
     const page =
       typeof req.query.page === 'string' && /^[1-9]\d{0,5}$/.test(req.query.page) ? Number(req.query.page) : 1
     const allTime = req.query.allTime === 'true'
-    const view = { list, backHref, generatedAt: generatedAtNow(), ...range }
+    const href = (forAllTime: boolean, params: Record<string, string> = {}) =>
+      `/admin/metrics/records/${key}?${new URLSearchParams({
+        ...Object.fromEntries(rangeQuery),
+        ...(forAllTime ? { allTime: 'true' } : {}),
+        ...params,
+      })}`
+    // Shared by the success and API-failure views, so both show the right period and range switch.
+    const view = { list, backHref, generatedAt: generatedAtNow(), ...range, allTime, toggleHref: href(!allTime) }
     if (range.error) return res.render('pages/admin/metricsRecords', view)
 
     const query = { from: range.from, to: range.to, page: page - 1, size: RECORDS_PAGE_SIZE, allTime }
@@ -148,21 +157,13 @@ export default function adminMetricsRoutes(services: {
       }
     }
 
-    const href = (forAllTime: boolean, params: Record<string, string> = {}) =>
-      `/admin/metrics/records/${key}?${new URLSearchParams({
-        ...Object.fromEntries(rangeQuery),
-        ...(forAllTime ? { allTime: 'true' } : {}),
-        ...params,
-      })}`
     const firstRecord = (page - 1) * RECORDS_PAGE_SIZE + 1
     return res.render('pages/admin/metricsRecords', {
       ...view,
       total: result.page.totalElements,
-      allTime,
       table: result.table,
       firstRecord,
       lastRecord: firstRecord + result.count - 1,
-      toggleHref: href(!allTime),
       firstPageHref: href(allTime),
       pagination: recordsPagination(result.page, page, n => href(allTime, { page: String(n) })),
     })
@@ -199,19 +200,30 @@ export default function adminMetricsRoutes(services: {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8')
     res.setHeader('Content-Disposition', `attachment; filename="page-views-${range.from}-to-${range.to}.csv"`)
     res.setHeader('Cache-Control', 'no-store')
-    res.write(csvLine(PAGE_VIEWS_CSV_HEADER))
-    try {
-      // Batches are written as they arrive so the whole export is never held in memory.
-      // eslint-disable-next-line no-await-in-loop
-      for (let batch = first; !batch.done; batch = await batches.next()) {
-        res.write(batch.value.map(pageViewCsvLine).join(''))
+    // The pipeline only asks for the next batch once the response has drained, so a slow download never holds more
+    // than a batch or so in memory. It stops on disconnect, and on an API error it destroys the response (headers are
+    // already sent) rather than leave a silently incomplete file.
+    async function* csvChunks() {
+      try {
+        yield csvLine(PAGE_VIEWS_CSV_HEADER)
+        // eslint-disable-next-line no-await-in-loop
+        for (let batch = first; !batch.done; batch = await batches.next()) {
+          yield batch.value.map(pageViewCsvLine).join('')
+        }
+      } finally {
+        await batches.return(undefined)
       }
-    } catch (err) {
-      // Headers are already sent, so end the download abruptly rather than leave a silently incomplete file.
-      logger.error({ err }, 'Failed to download page views part way through')
-      return res.destroy(err as Error)
     }
-    return res.end()
+    try {
+      await pipeline(Readable.from(csvChunks(), { objectMode: false }), res)
+    } catch (err) {
+      if (req.destroyed && (err as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE') {
+        logger.info('Page views download cancelled by the client')
+      } else {
+        logger.error({ err }, 'Failed to download page views part way through')
+      }
+    }
+    return undefined
   })
 
   router.get('/', async (req, res) => {

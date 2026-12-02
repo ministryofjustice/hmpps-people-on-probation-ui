@@ -47,6 +47,12 @@ passport.use(
 export default function setUpAdminAuthentication(services: Services): Router {
   const router = Router()
 
+  // Marks every /admin page, including those rendered before sign-in such as auth-error, so the layout never loads
+  // citizen analytics on them.
+  router.use((req, res, next) => {
+    res.locals.adminArea = true
+    next()
+  })
   router.use(passport.initialize())
   router.use(passport.session())
 

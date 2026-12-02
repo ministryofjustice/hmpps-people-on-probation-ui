@@ -32,6 +32,7 @@ describe('layout analytics script', () => {
     { analyticsEnabled: false },
     { user: { previewedByAdmin: 'admin', adminPreviewSubject: { personReference: 'X123456' } } },
     { adminUser: { username: 'admin' } },
+    { adminArea: true },
   ])('does not load analytics when disabled or in an admin context: %j', context => {
     expect(render(context)).not.toContain('id="pop-analytics"')
   })

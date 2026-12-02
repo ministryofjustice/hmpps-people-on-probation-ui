@@ -1,3 +1,5 @@
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import express from 'express'
 import request from 'supertest'
 import jwt from 'jsonwebtoken'
@@ -416,6 +418,19 @@ describe('GET /admin/metrics/records/:list', () => {
     expect(auditService.logAdminMetricsRecordsViewed).not.toHaveBeenCalled()
   })
 
+  it('keeps the all-time period and a working range switch when the API fails', async () => {
+    const { app, metricsService } = buildApp()
+    metricsService.getInvites.mockRejectedValue(new Error('down'))
+    const response = await request(app)
+      .get('/admin/metrics/records/invites?monthFrom=2026-07&monthTo=2026-07&allTime=true')
+      .expect(200)
+    expect(response.text).toContain('Period: all time.')
+    expect(response.text).toContain(
+      'href="/admin/metrics/records/invites?monthFrom=2026-07&amp;monthTo=2026-07">Show records from 1 July 2026 to 31 July 2026 only',
+    )
+    expect(response.text).toContain('Invites sent could not be loaded. Try again later.')
+  })
+
   it('still shows records when auditing fails', async () => {
     const { app, auditService } = buildApp()
     auditService.logAdminMetricsRecordsViewed.mockRejectedValue(new Error('audit down'))
@@ -549,6 +564,49 @@ describe('GET /admin/metrics/page-views.csv', () => {
       batches([view('X000001', '2026-07-01T09:05:00Z', '/', 5)], new Error('API down')),
     )
     await expect(request(app).get('/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07')).rejects.toThrow()
+  })
+
+  const sleep = (ms: number) =>
+    new Promise(resolve => {
+      setTimeout(resolve, ms)
+    })
+
+  it('stops fetching batches while the client is not reading, and stops for good when it disconnects', async () => {
+    const { app, metricsService } = buildApp()
+    const total = 500
+    let fetched = 0
+    let closed = false
+    const bigBatch = Array.from({ length: 1000 }, (_, i) => view(`X${i}`, '2026-07-01T09:05:00Z', '/appointments', 5))
+    metricsService.pageViewRecords.mockReturnValue(
+      (async function* slowSource() {
+        try {
+          while (fetched < total) {
+            fetched += 1
+            yield bigBatch
+          }
+        } finally {
+          closed = true
+        }
+      })(),
+    )
+    const server = app.listen(0)
+    const { port } = server.address() as AddressInfo
+    const response = await new Promise<http.IncomingMessage>(resolve => {
+      http.get(`http://localhost:${port}/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07`, resolve)
+    })
+    response.pause()
+    await sleep(300)
+    const fetchedWhilePaused = fetched
+    await sleep(200)
+    expect(fetched).toBe(fetchedWhilePaused)
+    expect(fetched).toBeLessThan(total)
+    response.destroy()
+    await sleep(200)
+    expect(closed).toBe(true)
+    expect(fetched).toBe(fetchedWhilePaused)
+    await new Promise(resolve => {
+      server.close(resolve)
+    })
   })
 
   it('requires admin access and the feature flag', async () => {

@@ -5,6 +5,8 @@ import setUpWebSession from './setUpWebSession'
 import endActiveAdminPreviewSession from '../auth/adminPreviewSession'
 import AuditService from '../services/auditService'
 import logger from '../../logger'
+import config from '../config'
+import nunjucksSetup from '../utils/nunjucksSetup'
 
 jest.mock('../auth/adminPreviewSession')
 jest.mock('../services/auditService')
@@ -38,6 +40,24 @@ function buildApp({ signedIn = true }: { signedIn?: boolean } = {}) {
 
   return app as Express
 }
+
+describe('setUpAdminAuthentication /auth-error', () => {
+  it('leaves out citizen analytics even though no admin is signed in', async () => {
+    const originalAnalytics = config.features.analytics
+    config.features.analytics = true
+    try {
+      const app = express()
+      nunjucksSetup(app)
+      app.use(setUpWebSession())
+      app.use('/admin', setUpAdminAuthentication({ auditService: new AuditService() } as never))
+      const response = await request(app).get('/admin/auth-error').expect(401)
+      expect(response.text).toContain('<html')
+      expect(response.text).not.toContain('id="pop-analytics"')
+    } finally {
+      config.features.analytics = originalAnalytics
+    }
+  })
+})
 
 describe('setUpAdminAuthentication /sign-out', () => {
   beforeEach(() => {
