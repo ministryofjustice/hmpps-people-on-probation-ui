@@ -346,6 +346,14 @@ async function buildUserContext(services: Services, user: { userId: string }, cr
 export default function chatbotRoutes(services: Services): Router {
   const router = Router()
 
+  router.use((_req, res, next) => {
+    if (res.locals.user?.previewedByAdmin) {
+      res.status(403).json({ error: 'AI assistant is unavailable during admin preview' })
+      return
+    }
+    next()
+  })
+
   router.post('/chat', async (req: Request, res: Response) => {
     const { apiUrl } = config.popChatbot
     const { apiKey } = config.popChatbot

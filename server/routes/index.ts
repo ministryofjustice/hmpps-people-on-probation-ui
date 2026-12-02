@@ -172,6 +172,8 @@ export default function routes(services: Services): Router {
   // uses, so routes and nav can't disagree). With it off, /chat doesn't exist.
   if (chatbotEnabled) {
     router.get('/chat', requireAuthentication, async (req, res) => {
+      if (res.locals.user.previewedByAdmin) return res.redirect('/')
+
       // Match the dashboard and every other account page: a signed-in user with
       // no CRN has no probation record, so send them to /autherror rather than
       // let the chat answer record-specific questions with nothing behind them.
