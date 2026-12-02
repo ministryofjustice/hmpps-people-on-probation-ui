@@ -14,6 +14,8 @@ import {
   recordsPagination,
   userRecordsTable,
 } from '../utils/metricsRecords'
+import { csvLine, PAGE_VIEWS_CSV_HEADER, pageViewCsvLine } from '../utils/pageViewsCsv'
+import type { PageViewRecord } from '../data/model/metrics'
 
 function advanceMonth(month: string, offset: number): string {
   const date = new Date(`${month}-01T12:00:00Z`)
@@ -33,8 +35,8 @@ export function metricsDateRange(query: Record<string, unknown>, now = new Date(
     error = 'Select valid From month and To month values in YYYY-MM format'
   } else if (monthFrom > monthTo) {
     error = 'From month must be on or before To month'
-  } else if (monthTo >= advanceMonth(monthFrom, 24)) {
-    error = 'Select a range of at most 24 months'
+  } else if (monthTo >= advanceMonth(monthFrom, 12)) {
+    error = 'Select a range of at most 12 months'
   } else if (monthTo > currentMonth) {
     error = 'Select months on or before the current month'
   }
@@ -83,9 +85,9 @@ const generatedAtNow = () =>
 export default function adminMetricsRoutes(services: {
   metricsService: Pick<
     Services['metricsService'],
-    'getMetrics' | 'getRegisteredUsers' | 'getUsersLoggedIn' | 'getInvites'
+    'getMetrics' | 'getRegisteredUsers' | 'getUsersLoggedIn' | 'getInvites' | 'pageViewRecords'
   >
-  auditService?: Pick<Services['auditService'], 'logAdminMetricsRecordsViewed'>
+  auditService?: Pick<Services['auditService'], 'logAdminMetricsRecordsViewed' | 'logAdminMetricsPageViewsDownloaded'>
 }): Router {
   const router = Router()
   router.use((req, res, next) => (config.features.metricsDashboard ? next() : res.sendStatus(404)))
@@ -166,6 +168,52 @@ export default function adminMetricsRoutes(services: {
     })
   })
 
+  router.get('/page-views.csv', async (req, res, next) => {
+    const range = metricsDateRange(req.query)
+    if (range.error) {
+      const rangeQuery = new URLSearchParams({ monthFrom: String(range.monthFrom), monthTo: String(range.monthTo) })
+      return res.redirect(`/admin/metrics?${rangeQuery}`)
+    }
+    const batches = services.metricsService.pageViewRecords({ from: range.from, to: range.to })
+    let first: IteratorResult<PageViewRecord[]>
+    try {
+      first = await batches.next()
+    } catch (err) {
+      logger.error({ err }, 'Failed to download page views')
+      return next(err)
+    }
+
+    const who = res.locals.adminUser?.username
+    if (services.auditService && who) {
+      try {
+        await services.auditService.logAdminMetricsPageViewsDownloaded({
+          who,
+          correlationId: req.id,
+          details: { from: range.from, to: range.to },
+        })
+      } catch (err) {
+        logger.warn({ err }, 'Failed to send admin metrics page views download audit event')
+      }
+    }
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="page-views-${range.from}-to-${range.to}.csv"`)
+    res.setHeader('Cache-Control', 'no-store')
+    res.write(csvLine(PAGE_VIEWS_CSV_HEADER))
+    try {
+      // Batches are written as they arrive so the whole export is never held in memory.
+      // eslint-disable-next-line no-await-in-loop
+      for (let batch = first; !batch.done; batch = await batches.next()) {
+        res.write(batch.value.map(pageViewCsvLine).join(''))
+      }
+    } catch (err) {
+      // Headers are already sent, so end the download abruptly rather than leave a silently incomplete file.
+      logger.error({ err }, 'Failed to download page views part way through')
+      return res.destroy(err as Error)
+    }
+    return res.end()
+  })
+
   router.get('/', async (req, res) => {
     const range = metricsDateRange(req.query)
     const filtersApplied = req.query.monthFrom !== undefined || req.query.monthTo !== undefined
@@ -178,7 +226,7 @@ export default function adminMetricsRoutes(services: {
       ...range,
       generatedAt,
       filtersApplied,
-      ...metricsView(metrics, releaseNotes, range.months),
+      ...metricsView(metrics, releaseNotes, range.months, { from: range.from, to: range.to }),
     })
   })
   return router

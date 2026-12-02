@@ -107,6 +107,23 @@ export const inviteDetailGroups = [
 ] as const
 export type InviteDetailGroup = (typeof inviteDetailGroups)[number]
 
+export interface PageViewRecordsQuery extends MetricsQuery {
+  afterViewedAt?: string
+  afterId?: string
+  size?: number
+}
+export interface PageViewRecord {
+  crn: string
+  viewedAt: string
+  pagePath: string
+  timeOnPageSeconds: number | null
+}
+export interface PageViewRecordsResponse {
+  from: string
+  to: string
+  content: PageViewRecord[]
+  next: { viewedAt: string; id: string } | null
+}
 export interface DetailsQuery extends MetricsQuery {
   page?: number
   size?: number

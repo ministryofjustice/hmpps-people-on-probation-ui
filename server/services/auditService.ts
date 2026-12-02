@@ -17,6 +17,7 @@ export enum AuditAction {
   ADMIN_PREVIEW_ENDED = 'ADMIN_PREVIEW_ENDED',
   ADMIN_DOCUMENT_UPLOADED = 'ADMIN_DOCUMENT_UPLOADED',
   ADMIN_METRICS_RECORDS_VIEWED = 'ADMIN_METRICS_RECORDS_VIEWED',
+  ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED = 'ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED',
 }
 
 export interface AuditEvent {
@@ -149,5 +150,9 @@ export default class AuditService {
   // was shown.
   async logAdminMetricsRecordsViewed(eventDetails: Omit<AuditEvent, 'action'>) {
     await this.logAuditEvent({ ...eventDetails, action: AuditAction.ADMIN_METRICS_RECORDS_VIEWED })
+  }
+
+  async logAdminMetricsPageViewsDownloaded(eventDetails: Omit<AuditEvent, 'action'>) {
+    await this.logAuditEvent({ ...eventDetails, action: AuditAction.ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED })
   }
 }

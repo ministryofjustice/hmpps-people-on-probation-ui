@@ -38,4 +38,21 @@ describe('MetricsService', () => {
       'Failed to load service metrics',
     )
   })
+
+  it('fetches page views in batches until there is no next position', async () => {
+    const record = { crn: 'X000001', viewedAt: '2026-07-01T10:00:00Z', pagePath: '/', timeOnPageSeconds: 5 }
+    client.getPageViewRecords
+      .mockResolvedValueOnce({ ...query, content: [record], next: { viewedAt: record.viewedAt, id: 'id-1' } })
+      .mockResolvedValueOnce({ ...query, content: [], next: null })
+    const batches = []
+    for await (const batch of service.pageViewRecords(query)) batches.push(batch)
+    expect(batches).toEqual([[record]])
+    expect(client.getPageViewRecords).toHaveBeenNthCalledWith(1, { ...query, size: 1000 })
+    expect(client.getPageViewRecords).toHaveBeenNthCalledWith(2, {
+      ...query,
+      afterViewedAt: '2026-07-01T10:00:00Z',
+      afterId: 'id-1',
+      size: 1000,
+    })
+  })
 })

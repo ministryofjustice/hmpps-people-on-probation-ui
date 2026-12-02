@@ -6,15 +6,57 @@
 {% from "govuk/components/button/macro.njk" import govukButton %}
 {% from "govuk/components/error-summary/macro.njk" import govukErrorSummary %}
 {% from "govuk/components/inset-text/macro.njk" import govukInsetText %}
+{% from "govuk/components/radios/macro.njk" import govukRadios %}
 
 {% set pageTitle = "Service metrics – Check your probation account – GOV.UK" %}
 {% set currentPage = "admin-metrics" %}
 
 {% macro tables(items) %}
   {% for table in items %}
-    <div class="app-metrics-table" role="region" aria-label="{{ table.caption }}" tabindex="0">
-      {{ govukTable(table) }}
-    </div>
+    {% if table.charts %}
+      <div class="app-metrics-view">
+        <h3 class="govuk-heading-s govuk-!-margin-bottom-2">{{ table.caption }}</h3>
+        <div class="app-metrics-view__controls">
+          {{ govukRadios({
+            name: "view-" + table.id,
+            idPrefix: "view-" + table.id,
+            classes: "govuk-radios--small govuk-radios--inline",
+            fieldset: { legend: { text: "View " + table.caption | lower + " as", classes: "govuk-visually-hidden" } },
+            items: [
+              { value: "chart", text: "Chart", checked: true },
+              { value: "table", text: "Table" }
+            ]
+          }) }}
+          {{ govukRadios({
+            name: "size-" + table.id,
+            idPrefix: "size-" + table.id,
+            classes: "govuk-radios--small govuk-radios--inline",
+            formGroup: { classes: "app-metrics-view__size" },
+            fieldset: { legend: { text: "Chart size", classes: "app-metrics-view__size-legend" } },
+            items: [
+              { value: "small", text: "Small", checked: true },
+              { value: "large", text: "Large" }
+            ]
+          }) }}
+        </div>
+        <ul class="app-metrics-view__charts" aria-label="{{ table.caption }} charts">
+          {% for chart in table.charts %}
+            <li class="app-bar-chart">
+              <h4 class="govuk-heading-s govuk-!-font-size-16 govuk-!-margin-bottom-1">{{ chart.title }}</h4>
+              <div class="app-bar-chart__plot">{{ chart.svg | safe }}</div>
+              <a class="govuk-link govuk-!-font-size-16" href="{{ chart.downloadHref }}" download="{{ chart.downloadName }}" data-tracking-id="download_chart">Download chart<span class="govuk-visually-hidden">: {{ table.caption }}, {{ chart.title }}</span> (SVG)</a>
+            </li>
+          {% endfor %}
+        </ul>
+        <div class="app-metrics-view__table app-metrics-table" role="region" aria-label="{{ table.caption }}" tabindex="0">
+          {{ govukTable(table) }}
+        </div>
+      </div>
+    {% else %}
+      <div class="app-metrics-table" role="region" aria-label="{{ table.caption }}" tabindex="0">
+        {{ govukTable(table) }}
+      </div>
+    {% endif %}
   {% endfor %}
 {% endmacro %}
 
@@ -70,6 +112,12 @@
           {{ govukInsetText({ text: section.label + " data could not be loaded. Try again later." }) }}
         {% else %}
           {% if section.description %}<p class="govuk-body">{{ section.description }}</p>{% endif %}
+          {% if section.id === "pages" %}
+            <p class="govuk-body">
+              <a class="govuk-link" href="/admin/metrics/page-views.csv?monthFrom={{ monthFrom | urlencode }}&amp;monthTo={{ monthTo | urlencode }}" download>Download every page view from {{ from | metricsDate }} to {{ to | metricsDate }} (CSV)</a>.
+              It includes CRNs, date, time, page name, time on page and page path for signed-in users. Downloads are audited.
+            </p>
+          {% endif %}
           {{ tables(section.tables) }}
           {% for detail in section.details %}
             {% set detailHtml %}{{ tables(detail.tables) }}{% endset %}
@@ -81,5 +129,19 @@
     {% endfor %}
     {{ govukTabs({ items: tabs }) }}
   {% endif %}
-  {{ govukInsetText({ text: "Uptime, downtime, page load time, error rate and heat maps come from other monitoring tools and are not included here." }) }}
+  <h2 class="govuk-heading-m">Other monitoring tools</h2>
+  <p class="govuk-body">Uptime, response times, error rates, resource use and logs are not included here. Use these production tools instead (all open in a new tab):</p>
+  {% set monitoringLinks = [
+    { text: "UI request rate, errors and response times (Grafana)", href: "https://grafana.live.cloud-platform.service.justice.gov.uk/d/golden-signals/golden-signals?var-namespace=hmpps-people-on-probation-prod&orgId=1&var-service=hmpps-people-on-probation-ui" },
+    { text: "API request rate, errors and response times (Grafana)", href: "https://grafana.live.cloud-platform.service.justice.gov.uk/d/golden-signals/golden-signals?var-namespace=hmpps-people-on-probation-prod&orgId=1&var-service=hmpps-people-on-probation-api" },
+    { text: "UI CPU and memory use (Grafana)", href: "https://grafana.live.cloud-platform.service.justice.gov.uk/d/a164a7f0339f99e89cea5cb47e9be617/kubernetes-compute-resources-workload?orgId=1&var-namespace=hmpps-people-on-probation-prod&var-type=deployment&var-workload=hmpps-people-on-probation-ui" },
+    { text: "API CPU and memory use (Grafana)", href: "https://grafana.live.cloud-platform.service.justice.gov.uk/d/a164a7f0339f99e89cea5cb47e9be617/kubernetes-compute-resources-workload?orgId=1&var-namespace=hmpps-people-on-probation-prod&var-type=deployment&var-workload=hmpps-people-on-probation-api" },
+    { text: "UI in the HMPPS Developer Portal (health, logs and alerts)", href: "https://developer-portal.hmpps.service.justice.gov.uk/components/hmpps-people-on-probation-ui/environment/prod" },
+    { text: "API in the HMPPS Developer Portal (health, logs and alerts)", href: "https://developer-portal.hmpps.service.justice.gov.uk/components/hmpps-people-on-probation-api/environment/prod" }
+  ] %}
+  <ul class="govuk-list govuk-list--bullet">
+    {% for link in monitoringLinks %}
+      <li><a class="govuk-link" href="{{ link.href }}" target="_blank" rel="noopener noreferrer">{{ link.text }} (opens in new tab)</a></li>
+    {% endfor %}
+  </ul>
 {% endblock %}

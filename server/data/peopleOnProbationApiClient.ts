@@ -8,6 +8,8 @@ import type {
   InviteMetricsResponse,
   SessionMetricsResponse,
   PageMetricsResponse,
+  PageViewRecordsQuery,
+  PageViewRecordsResponse,
   InteractionMetricsResponse,
   DeviceMetricsResponse,
   DetailsQuery,
@@ -429,6 +431,10 @@ export default class PeopleOnProbationApiClient extends RestClient {
       { path: '/v1/metrics/logins/users-logged-in', query: { ...query } },
       asSystem(),
     )
+  }
+
+  getPageViewRecords(query: PageViewRecordsQuery = {}) {
+    return this.get<PageViewRecordsResponse>({ path: '/v1/metrics/pages/views', query: { ...query } }, asSystem())
   }
 
   getInviteDetails(group: InviteDetailGroup, query: DetailsQuery = {}) {

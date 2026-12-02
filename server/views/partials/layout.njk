@@ -71,7 +71,8 @@
           {{ govukButton({
             text: "Stay signed in",
             classes: "pop-timeout-warning__stay-signed-in",
-            type: "button"
+            type: "button",
+            attributes: { "data-tracking-id": "stay_signed_in" }
           }) }}
           <a class="govuk-link pop-timeout-warning__sign-out" href="{{ '/admin/sign-out' if user.previewedByAdmin else '/sign-out' }}">Sign out</a>
         </div>

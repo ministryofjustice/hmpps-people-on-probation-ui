@@ -1,5 +1,5 @@
 import type PeopleOnProbationApiClient from '../data/peopleOnProbationApiClient'
-import type { DetailsQuery, InviteDetailGroup, MetricsQuery } from '../data/model/metrics'
+import type { DetailsQuery, InviteDetailGroup, MetricsQuery, PageViewRecord } from '../data/model/metrics'
 import logger from '../../logger'
 
 function section<T>(result: PromiseSettledResult<T>, name: string): T | null {
@@ -7,6 +7,8 @@ function section<T>(result: PromiseSettledResult<T>, name: string): T | null {
   logger.error({ err: result.reason, section: name }, 'Failed to load service metrics')
   return null
 }
+
+const PAGE_VIEW_BATCH_SIZE = 1000
 
 export default class MetricsService {
   constructor(private readonly client: PeopleOnProbationApiClient) {}
@@ -40,6 +42,18 @@ export default class MetricsService {
 
   getInvites(group: InviteDetailGroup, query: DetailsQuery) {
     return this.client.getInviteDetails(group, query)
+  }
+
+  /** Every signed-in page view in the period, oldest first, fetched from the API in batches. */
+  async *pageViewRecords(query: MetricsQuery): AsyncGenerator<PageViewRecord[]> {
+    let after: { afterViewedAt: string; afterId: string } | undefined
+    do {
+      // Each batch needs the previous batch's position, so they can't be fetched in parallel.
+      // eslint-disable-next-line no-await-in-loop
+      const batch = await this.client.getPageViewRecords({ ...query, ...after, size: PAGE_VIEW_BATCH_SIZE })
+      if (batch.content.length) yield batch.content
+      after = batch.next ? { afterViewedAt: batch.next.viewedAt, afterId: batch.next.id } : undefined
+    } while (after)
   }
 }
 

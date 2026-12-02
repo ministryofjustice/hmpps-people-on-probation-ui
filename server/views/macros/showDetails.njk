@@ -16,6 +16,7 @@
             class="pop-show-details__btn"
             aria-expanded="false"
             aria-controls="{{ params.id }}"
+            data-tracking-id="show_details"
             data-show-text="{{ params.showText if params.showText else 'Show details' }}"
             data-hide-text="{{ params.hideText if params.hideText else 'Hide details' }}">{{ params.showText if params.showText else "Show details" }}</button>
   </div>

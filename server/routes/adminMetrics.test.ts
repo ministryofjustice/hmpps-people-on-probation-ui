@@ -7,6 +7,7 @@ import nunjucksSetup from '../utils/nunjucksSetup'
 import setUpWebSession from '../middleware/setUpWebSession'
 import metricsFixture, { inviteDetailsFixture, userDetailsFixture } from '../testutils/metrics'
 import type { Services } from '../services'
+import type { PageViewRecord } from '../data/model/metrics'
 
 jest.mock('../utils/releaseNotes', () => ({
   releaseNotes: [
@@ -37,14 +38,14 @@ describe('metrics month filter', () => {
       to: '2026-07-01',
     })
   })
-  it('maps leap months and accepts exactly 24 months', () => {
+  it('maps leap months and accepts exactly 12 months', () => {
     expect(metricsDateRange({ monthFrom: '2024-02', monthTo: '2024-02' }, now)).toMatchObject({
       from: '2024-02-01',
       to: '2024-02-29',
     })
-    const range = metricsDateRange({ monthFrom: '2024-08', monthTo: '2026-07' }, now)
+    const range = metricsDateRange({ monthFrom: '2025-08', monthTo: '2026-07' }, now)
     expect(range.error).toBeUndefined()
-    expect(range.months).toHaveLength(24)
+    expect(range.months).toHaveLength(12)
   })
   it.each([
     { monthFrom: '2026-1' },
@@ -54,10 +55,15 @@ describe('metrics month filter', () => {
     { monthFrom: ['2026-01'] },
     { monthTo: { value: '2026-01' } },
     { monthFrom: '2026-07', monthTo: '2026-06' },
-    { monthFrom: '2024-07', monthTo: '2026-07' },
+    { monthFrom: '2025-07', monthTo: '2026-07' },
     { monthFrom: '2026-07', monthTo: '2026-08' },
   ])('rejects invalid input %j', query => {
     expect(metricsDateRange(query, now).error).toBeDefined()
+  })
+  it('explains the 12 month limit when the range is too long', () => {
+    expect(metricsDateRange({ monthFrom: '2025-07', monthTo: '2026-07' }, now).error).toBe(
+      'Select a range of at most 12 months',
+    )
   })
 })
 
@@ -99,8 +105,12 @@ describe('GET /admin/metrics', () => {
       getRegisteredUsers: jest.fn().mockResolvedValue(userDetailsFixture()),
       getUsersLoggedIn: jest.fn().mockResolvedValue(userDetailsFixture()),
       getInvites: jest.fn().mockResolvedValue(inviteDetailsFixture()),
+      pageViewRecords: jest.fn(),
     }
-    const auditService = { logAdminMetricsRecordsViewed: jest.fn().mockResolvedValue(undefined) }
+    const auditService = {
+      logAdminMetricsRecordsViewed: jest.fn().mockResolvedValue(undefined),
+      logAdminMetricsPageViewsDownloaded: jest.fn().mockResolvedValue(undefined),
+    }
     app.use('/admin/metrics', adminMetricsRoutes({ metricsService, auditService }))
     return { app, getMetrics, metricsService, auditService }
   }
@@ -115,6 +125,7 @@ describe('GET /admin/metrics', () => {
       'Sessions',
       'Pages',
       'Interactions',
+      'Shows clicks on all links and tabs, selected buttons, and openings of selected expandable sections. Prefixes show where a link is: nav_ (navigation), footer_ (footer), tab_ (tabs), pagination_ (page navigation) and link_ (page content). Results are grouped by element and page.',
       'Sign-ins by device',
       'Releases',
       'Features released',
@@ -129,6 +140,7 @@ describe('GET /admin/metrics', () => {
       'Data generated at',
     ])
       expect(response.text).toContain(text)
+    expect(response.text).toMatch(/<span class="app-stat-card__value [^"]*">200<\/span>\s*Logins/)
     expect(response.text.match(/data-module="moj-sortable-table"/g)).toHaveLength(2)
     expect(response.text).toContain('href="#releases"')
     expect(response.text).toContain('id="releases"')
@@ -142,6 +154,47 @@ describe('GET /admin/metrics', () => {
   it('redirects signed-out visitors and denies the wrong role', async () => {
     await request(buildApp(null).app).get('/admin/metrics').expect(302).expect('Location', '/admin/sign-in')
     await request(buildApp('ROLE_OTHER').app).get('/admin/metrics').expect(302).expect('Location', '/admin/auth-error')
+  })
+  it('links to the production Grafana dashboards and Developer Portal pages', async () => {
+    const response = await request(buildApp().app).get('/admin/metrics').expect(200)
+    expect(response.text).toContain('Other monitoring tools')
+    for (const service of ['hmpps-people-on-probation-ui', 'hmpps-people-on-probation-api']) {
+      expect(response.text).toContain(
+        `golden-signals?var-namespace=hmpps-people-on-probation-prod&amp;orgId=1&amp;var-service=${service}`,
+      )
+      expect(response.text).toContain(`var-workload=${service}"`)
+      expect(response.text).toContain(
+        `developer-portal.hmpps.service.justice.gov.uk/components/${service}/environment/prod`,
+      )
+    }
+    expect(response.text.match(/target="_blank" rel="noopener noreferrer"/g)).toHaveLength(6)
+  })
+  it('shows monthly figures as charts with a toggle to the table', async () => {
+    const response = await request(buildApp().app).get('/admin/metrics').expect(200)
+    for (const id of [
+      'monthly-logins',
+      'monthly-invites',
+      'monthly-sessions',
+      'monthly-page-views',
+      'monthly-page-users',
+      'monthly-releases',
+    ]) {
+      expect(response.text).toMatch(new RegExp(`name="view-${id}" type="radio" value="chart" checked`))
+      expect(response.text).toContain(`name="view-${id}" type="radio" value="table"`)
+    }
+    expect(response.text).toContain('View monthly invites as')
+    expect(response.text).toMatch(/name="size-monthly-logins" type="radio" value="small" checked/)
+    expect(response.text).toContain('name="size-monthly-logins" type="radio" value="large"')
+    expect(response.text).toContain('<div class="app-bar-chart__plot"><svg class="app-bar-chart__svg"')
+    expect(response.text).toMatch(
+      /href="data:image\/svg\+xml;charset=utf-8,[^"]+" download="monthly-logins-[a-z0-9-]+\.svg"/,
+    )
+    expect(response.text).toContain('Monthly views of the top 10 pages')
+    expect(response.text).not.toContain('Selected period')
+    expect(response.text).not.toContain('Top pages:')
+    expect(response.text).not.toContain('the selected period')
+    expect(response.text).toContain('class="app-bar-chart__svg"')
+    expect(response.text).toContain('class="app-metrics-view__table app-metrics-table"')
   })
   it('keeps selections and skips API calls when dates are invalid', async () => {
     const { app, getMetrics } = buildApp()
@@ -216,8 +269,12 @@ describe('GET /admin/metrics/records/:list', () => {
       getRegisteredUsers: jest.fn().mockResolvedValue(userDetailsFixture()),
       getUsersLoggedIn: jest.fn().mockResolvedValue(userDetailsFixture()),
       getInvites: jest.fn().mockResolvedValue(inviteDetailsFixture()),
+      pageViewRecords: jest.fn(),
     }
-    const auditService = { logAdminMetricsRecordsViewed: jest.fn().mockResolvedValue(undefined) }
+    const auditService = {
+      logAdminMetricsRecordsViewed: jest.fn().mockResolvedValue(undefined),
+      logAdminMetricsPageViewsDownloaded: jest.fn().mockResolvedValue(undefined),
+    }
     app.use('/admin/metrics', adminMetricsRoutes({ metricsService, auditService }))
     return { app, metricsService, auditService }
   }
@@ -364,5 +421,147 @@ describe('GET /admin/metrics/records/:list', () => {
     auditService.logAdminMetricsRecordsViewed.mockRejectedValue(new Error('audit down'))
     const response = await request(app).get('/admin/metrics/records/invites').expect(200)
     expect(response.text).toContain('X000003')
+  })
+})
+
+describe('GET /admin/metrics/page-views.csv', () => {
+  let originalFeatures: typeof config.features
+  let originalRestrict: boolean
+  let originalRoles: string[]
+  beforeEach(() => {
+    originalFeatures = { ...config.features }
+    originalRestrict = config.adminRestrictByUsername
+    originalRoles = config.adminAuthorisedRoles
+    config.features.metricsDashboard = true
+    config.adminRestrictByUsername = false
+    config.adminAuthorisedRoles = ['ADMIN_PREVIEW']
+  })
+  afterEach(() => {
+    Object.assign(config.features, originalFeatures)
+    config.adminRestrictByUsername = originalRestrict
+    config.adminAuthorisedRoles = originalRoles
+  })
+  async function* batches(...items: (PageViewRecord[] | Error)[]): AsyncGenerator<PageViewRecord[]> {
+    for (const item of items) {
+      if (item instanceof Error) throw item
+      yield item
+    }
+  }
+  const view = (crn: string, viewedAt: string, pagePath: string, timeOnPageSeconds: number | null) => ({
+    crn,
+    viewedAt,
+    pagePath,
+    timeOnPageSeconds,
+  })
+  function buildApp(role: string | null = 'ROLE_ADMIN_PREVIEW') {
+    const app = express()
+    nunjucksSetup(app)
+    app.use(setUpWebSession())
+    app.use((req, res, next) => {
+      if (role)
+        res.locals.adminUser = {
+          username: 'admin',
+          authSource: 'auth',
+          token: jwt.sign({ authorities: [role] }, 'test'),
+        }
+      next()
+    })
+    const metricsService = {
+      getMetrics: jest.fn(),
+      getRegisteredUsers: jest.fn(),
+      getUsersLoggedIn: jest.fn(),
+      getInvites: jest.fn(),
+      pageViewRecords: jest.fn(),
+    }
+    const auditService = {
+      logAdminMetricsRecordsViewed: jest.fn(),
+      logAdminMetricsPageViewsDownloaded: jest.fn().mockResolvedValue(undefined),
+    }
+    app.use('/admin/metrics', adminMetricsRoutes({ metricsService, auditService }))
+    return { app, metricsService, auditService }
+  }
+
+  it('streams every batch as CSV in UK time and audits the download', async () => {
+    const { app, metricsService, auditService } = buildApp()
+    metricsService.pageViewRecords.mockReturnValue(
+      batches(
+        [view('X000001', '2026-07-01T09:05:00Z', '/appointments', 95)],
+        [view('X000002', '2026-07-31T23:30:00Z', '/documents/abc-123/view', null)],
+      ),
+    )
+    const response = await request(app)
+      .get('/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07')
+      .expect(200)
+      .expect('Content-Type', 'text/csv; charset=utf-8')
+      .expect('Content-Disposition', 'attachment; filename="page-views-2026-07-01-to-2026-07-31.csv"')
+      .expect('Cache-Control', 'no-store')
+    expect(response.text).toBe(
+      'CRN,Date,Time,Page name,Time on page,Page path\r\n' +
+        'X000001,01/07/2026,10:05:00,Appointments and activities,1m 35s,/appointments\r\n' +
+        'X000002,01/08/2026,00:30:00,Document,,/documents/abc-123/view\r\n',
+    )
+    expect(metricsService.pageViewRecords).toHaveBeenCalledWith({ from: '2026-07-01', to: '2026-07-31' })
+    expect(auditService.logAdminMetricsPageViewsDownloaded).toHaveBeenCalledWith({
+      who: 'admin',
+      correlationId: expect.any(String),
+      details: { from: '2026-07-01', to: '2026-07-31' },
+    })
+  })
+
+  it('downloads only the header when there are no page views', async () => {
+    const { app, metricsService } = buildApp()
+    metricsService.pageViewRecords.mockReturnValue(batches())
+    const response = await request(app).get('/admin/metrics/page-views.csv').expect(200)
+    expect(response.text).toBe('CRN,Date,Time,Page name,Time on page,Page path\r\n')
+  })
+
+  it('still downloads when the audit event cannot be sent', async () => {
+    const { app, metricsService, auditService } = buildApp()
+    metricsService.pageViewRecords.mockReturnValue(batches([view('X000001', '2026-07-01T09:05:00Z', '/', 5)]))
+    auditService.logAdminMetricsPageViewsDownloaded.mockRejectedValue(new Error('SQS down'))
+    const response = await request(app).get('/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07')
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('X000001,01/07/2026,10:05:00,Home,5s,/')
+  })
+
+  it('redirects back to the dashboard when the range is invalid, without loading data', async () => {
+    const { app, metricsService, auditService } = buildApp()
+    await request(app)
+      .get('/admin/metrics/page-views.csv?monthFrom=2025-07&monthTo=2026-07')
+      .expect(302)
+      .expect('Location', '/admin/metrics?monthFrom=2025-07&monthTo=2026-07')
+    expect(metricsService.pageViewRecords).not.toHaveBeenCalled()
+    expect(auditService.logAdminMetricsPageViewsDownloaded).not.toHaveBeenCalled()
+  })
+
+  it('shows an error without auditing when the first batch fails', async () => {
+    const { app, metricsService, auditService } = buildApp()
+    metricsService.pageViewRecords.mockReturnValue(batches(new Error('API down')))
+    const response = await request(app).get('/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07')
+    expect(response.status).toBe(500)
+    expect(response.headers['content-disposition']).toBeUndefined()
+    expect(auditService.logAdminMetricsPageViewsDownloaded).not.toHaveBeenCalled()
+  })
+
+  it('aborts the download rather than sending a partial file when a later batch fails', async () => {
+    const { app, metricsService } = buildApp()
+    metricsService.pageViewRecords.mockReturnValue(
+      batches([view('X000001', '2026-07-01T09:05:00Z', '/', 5)], new Error('API down')),
+    )
+    await expect(request(app).get('/admin/metrics/page-views.csv?monthFrom=2026-07&monthTo=2026-07')).rejects.toThrow()
+  })
+
+  it('requires admin access and the feature flag', async () => {
+    await request(buildApp(null).app).get('/admin/metrics/page-views.csv').expect(302)
+    await request(buildApp('ROLE_OTHER').app).get('/admin/metrics/page-views.csv').expect(302)
+    config.features.metricsDashboard = false
+    await request(buildApp().app).get('/admin/metrics/page-views.csv').expect(404)
+  })
+
+  it('links to the download for the selected range from the Pages tab', async () => {
+    const { app, metricsService } = buildApp()
+    metricsService.getMetrics.mockResolvedValue(metricsFixture())
+    const response = await request(app).get('/admin/metrics?monthFrom=2026-07&monthTo=2026-07').expect(200)
+    expect(response.text).toContain('href="/admin/metrics/page-views.csv?monthFrom=2026-07&amp;monthTo=2026-07"')
   })
 })

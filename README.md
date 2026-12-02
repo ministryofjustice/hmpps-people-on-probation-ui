@@ -91,8 +91,17 @@ For local data, run the People on Probation API on port 8080 and use its
 endpoints using the system token; a failed endpoint leaves other sections available.
 
 The month filter defaults to the last 12 calendar months, including the current
-month, and accepts at most 24 months. Dates and generated times use Europe/London.
+month, and accepts at most 12 months. Dates and generated times use Europe/London.
+The Pages tab links to a CSV download of every signed-in page view in the selected date range
+(CRN, date, time, page name, time on page and page path). Page names come from
+`server/utils/pageNames.ts`, and each download sends an `ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED` audit event.
 Device breakdowns count anonymous sign-ins, not people.
+Monthly tables show one bar chart per figure by default, with a Chart/Table toggle. Charts are
+server-rendered SVG (`server/utils/metricsCharts.ts`), so they need no JavaScript or chart library.
+A Small/Large control shows charts several per row or one per row, and each chart has a Download chart (SVG)
+link that saves it as a standalone image with its heading and month range.
+The Pages tab charts monthly views and unique users for each of the top 10 pages. The API only returns
+each month's top 10, so a page outside that month's top 10 shows as "–" (not available) rather than 0.
 
 Each count in the Logins and Invites summaries links to
 `/admin/metrics/records/:list`, which lists the individual people or invites
