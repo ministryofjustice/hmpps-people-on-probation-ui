@@ -116,13 +116,27 @@ export function monthlyTable(id: string, caption: string, columns: Column[], row
   return { ...metricsTable(caption, columns, rows), captionClasses: 'govuk-visually-hidden', id, charts }
 }
 
+/** Reduces an API month such as 2026-07 or 2026-07-01 to YYYY-MM, or undefined if it isn't a valid month. */
+export function monthKey(value: unknown): string | undefined {
+  return typeof value === 'string' ? /^(\d{4}-(?:0[1-9]|1[0-2]))(?:$|[-T])/.exec(value.trim())?.[1] : undefined
+}
+
+/** Pairs each month in the range with the API's entry for it, matching however the API formats the month. */
+function byMonth<T extends { month: string }>(entries: T[] | undefined, months: string[]): [string, T | undefined][] {
+  const lookup = new Map<string, T>()
+  ;(entries ?? []).forEach(entry => {
+    const key = monthKey(entry.month)
+    if (key && !lookup.has(key)) lookup.set(key, entry)
+  })
+  return months.map(month => [month, lookup.get(month)])
+}
+
 /**
  * One row per month in the range, one column per top page. The API only returns each month's top pages, so a page
  * outside a month's list has no figure (null). A month with no page views at all is 0.
  */
 function monthlyPageRows(pages: PageMetricsResponse, months: string[], metric: 'views' | 'uniqueUsers'): Cell[][] {
-  return months.map(month => {
-    const monthly = pages.monthly.find(m => m.month === month)
+  return byMonth(pages.monthly, months).map(([month, monthly]) => {
     return [
       month,
       ...pages.pages.map(page => {
@@ -250,10 +264,10 @@ export default function metricsView(
               'monthly-logins',
               'Monthly logins and features released',
               [['Month'], ...loginColumns, ['Features released', 'list']],
-              logins.monthly.map(m => [
-                m.month,
-                ...loginValues(m),
-                releases.filter(r => r.prodDate.startsWith(m.month)).map(r => r.feature),
+              byMonth(logins.monthly, months).map(([month, m]) => [
+                month,
+                ...(m ? loginValues(m) : loginColumns.map((): Value => null)),
+                releases.filter(r => r.prodDate.startsWith(month)).map(r => r.feature),
               ]),
             ),
           ]
@@ -274,7 +288,10 @@ export default function metricsView(
               'monthly-invites',
               'Monthly invites',
               [['Month'], ...inviteColumns],
-              invites.monthly.map(m => [m.month, ...inviteValues(m)]),
+              byMonth(invites.monthly, months).map(([month, m]) => [
+                month,
+                ...(m ? inviteValues(m) : inviteColumns.map((): Value => null)),
+              ]),
             ),
           ]
         : [],
@@ -294,7 +311,10 @@ export default function metricsView(
               'monthly-sessions',
               'Monthly sessions',
               [['Month'], ...sessionColumns],
-              sessions.monthly.map(m => [m.month, ...sessionValues(m.metrics)]),
+              byMonth(sessions.monthly, months).map(([month, m]) => [
+                month,
+                ...(m ? sessionValues(m.metrics) : sessionColumns.map((): Value => null)),
+              ]),
             ),
           ]
         : [],

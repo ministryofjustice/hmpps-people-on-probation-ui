@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import express, { Router, Request, Response, NextFunction } from 'express'
 import helmet from 'helmet'
 import config from '../config'
+import { ACCEPT_CLIENT_HINTS } from '../utils/analyticsDevice'
 
 export default function setUpWebSecurity(): Router {
   const router = express.Router()
@@ -59,6 +60,12 @@ export default function setUpWebSecurity(): Router {
       referrerPolicy: { policy: 'same-origin' },
     }),
   )
+  // Asks Chromium to send the OS version and model on later requests, including
+  // the sign-in callback, where they're recorded on the sign-in analytics event.
+  router.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Accept-CH', ACCEPT_CLIENT_HINTS)
+    next()
+  })
   router.use((req: Request, res: Response, next: NextFunction) => {
     if (!feedbackBanner.enabled && !isFeedbackPage(req) && !isWelcomePage(req)) {
       res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp')

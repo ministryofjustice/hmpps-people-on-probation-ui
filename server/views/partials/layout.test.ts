@@ -20,20 +20,19 @@ describe('layout analytics script', () => {
     })
   }
 
-  it('loads signed-out device detection before One Login redirects', () => {
-    expect(render()).toContain('id="pop-analytics" data-signed-in="false"')
-  })
+  const user = { id: 'citizen-session' }
 
-  it('loads normal device-free tracking when signed in', () => {
-    expect(render({ user: { id: 'citizen-session' } })).toContain('id="pop-analytics" data-signed-in="true"')
+  it('loads analytics when signed in', () => {
+    expect(render({ user })).toContain('id="pop-analytics"')
   })
 
   it.each([
-    { analyticsEnabled: false },
+    {},
+    { user, analyticsEnabled: false },
     { user: { previewedByAdmin: 'admin', adminPreviewSubject: { personReference: 'X123456' } } },
-    { adminUser: { username: 'admin' } },
-    { adminArea: true },
-  ])('does not load analytics when disabled or in an admin context: %j', context => {
+    { user, adminUser: { username: 'admin' } },
+    { user, adminArea: true },
+  ])('does not load analytics when signed out, disabled or in an admin context: %j', context => {
     expect(render(context)).not.toContain('id="pop-analytics"')
   })
 })

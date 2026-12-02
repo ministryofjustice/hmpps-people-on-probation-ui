@@ -74,4 +74,11 @@ describe('metrics charts', () => {
     expect(monthRangeText([{ month: '2026-07', value: 1 }])).toBe('July 2026')
     expect(monthRangeText([])).toBe('')
   })
+
+  it('shows a label that is not a YYYY-MM month as it is instead of throwing', () => {
+    const bars = [{ month: '2026-07-01', value: 3 }]
+    expect(() => barChartSvg('Logins', bars, String)).not.toThrow()
+    expect(barChartSvg('Logins', bars, String)).toContain('<title>2026-07-01: 3</title>')
+    expect(() => standaloneChartSvg('Logins', bars, String)).not.toThrow()
+  })
 })

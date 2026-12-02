@@ -10,9 +10,10 @@ import setUpWebSession from '../middleware/setUpWebSession'
 import metricsFixture, { inviteDetailsFixture, userDetailsFixture } from '../testutils/metrics'
 import type { Services } from '../services'
 import type { PageViewRecord } from '../data/model/metrics'
+import { getReleaseNotes } from '../utils/releaseNotes'
 
 jest.mock('../utils/releaseNotes', () => ({
-  releaseNotes: [
+  getReleaseNotes: jest.fn(() => [
     {
       prodDate: '2026-07-01',
       feature: 'Example feature',
@@ -21,7 +22,7 @@ jest.mock('../utils/releaseNotes', () => ({
       pages: ['/example'],
       pr: '#123',
     },
-  ],
+  ]),
 }))
 
 describe('metrics month filter', () => {
@@ -74,6 +75,7 @@ describe('GET /admin/metrics', () => {
   let originalRestrict: boolean
   let originalRoles: string[]
   beforeEach(() => {
+    jest.clearAllMocks()
     originalFeatures = { ...config.features }
     originalRestrict = config.adminRestrictByUsername
     originalRoles = config.adminAuthorisedRoles
@@ -152,6 +154,7 @@ describe('GET /admin/metrics', () => {
     const { app, getMetrics } = buildApp()
     await request(app).get('/admin/metrics').expect(404)
     expect(getMetrics).not.toHaveBeenCalled()
+    expect(getReleaseNotes).not.toHaveBeenCalled()
   })
   it('redirects signed-out visitors and denies the wrong role', async () => {
     await request(buildApp(null).app).get('/admin/metrics').expect(302).expect('Location', '/admin/sign-in')

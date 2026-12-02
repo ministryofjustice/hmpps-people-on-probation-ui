@@ -10,7 +10,6 @@ import { appSessionCookieName, oneLoginTransactionCookieName } from '../auth/coo
 import { authenticateOneLoginCallback } from '../auth/oneLoginToken'
 import { createOneLoginTransaction, saveOneLoginTransaction } from '../auth/loginTransactionStore'
 import setUpWebSession from './setUpWebSession'
-import type { AnalyticsDevice } from '../utils/analyticsDevice'
 import {
   createAuthenticatedUserSession,
   saveAuthenticatedUserSession,
@@ -87,15 +86,10 @@ describe('setUpAuthentication', () => {
     })
   })
 
-  function buildApp(analyticsDevice?: AnalyticsDevice) {
+  function buildApp() {
     const app = express()
     app.use(cookieParser())
     app.use(setUpWebSession())
-    app.post('/device', (req, res) => {
-      req.session.analyticsDevice = analyticsDevice
-      res.sendStatus(204)
-    })
-    app.get('/device', (req, res) => res.json(req.session.analyticsDevice ?? null))
     app.use((_req, res, next) => {
       res.render = (_view: string) => res.send('ok')
       next()
@@ -105,11 +99,21 @@ describe('setUpAuthentication', () => {
   }
 
   describe('GET /sign-in/callback device analytics', () => {
-    const device: AnalyticsDevice = {
+    const androidChrome = {
+      'User-Agent':
+        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36',
+      'Sec-CH-UA-Platform': '"Android"',
+      'Sec-CH-UA-Platform-Version': '"16.0.0"',
+      'Sec-CH-UA-Model': '"Pixel 9"',
+    }
+    const androidDevice = {
       deviceType: 'mobile',
-      os: { name: 'Android', version: '16' },
-      deviceModel: 'Pixel',
-      browser: { name: 'Chrome' },
+      properties: {
+        registeredUserStatus: 'ACTIVE',
+        os: { name: 'Android', version: '16' },
+        deviceModel: 'Pixel 9',
+        browser: { name: 'Chrome' },
+      },
     }
 
     beforeEach(() => {
@@ -127,98 +131,69 @@ describe('setUpAuthentication', () => {
       } as unknown as ReturnType<typeof getPeopleOnProbationService>)
     })
 
-    it('attaches stashed details only to the first successful login and clears the web session', async () => {
-      const agent = request.agent(buildApp(device))
-      await agent.post('/device').expect(204)
-      const signIn = async () => {
-        const transaction = createOneLoginTransaction()
-        await saveOneLoginTransaction(transaction)
-        await agent
-          .get('/sign-in/callback')
-          .query({ code: 'code', state: transaction.state })
-          .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
-          .expect(302)
-          .expect('Location', '/welcome?returnTo=%2F')
-      }
-      await signIn()
-      await signIn()
-
-      const logins = mockedTrackServerAnalyticsEvent.mock.calls
-        .map(([event]) => event)
-        .filter(event => event.eventName === 'login_succeeded')
-      expect(logins).toHaveLength(2)
-      expect(logins[0]).toMatchObject({
-        deviceType: 'mobile',
-        properties: { registeredUserStatus: 'ACTIVE', os: device.os, deviceModel: 'Pixel', browser: device.browser },
-      })
-      expect(logins[1]).not.toHaveProperty('deviceType')
-      expect(logins[1].properties).toEqual({ registeredUserStatus: 'ACTIVE' })
-      await agent.get('/device').expect('null')
-
-      const sessionStarts = mockedTrackServerAnalyticsEvent.mock.calls
-        .map(([event]) => event)
-        .filter(event => event.eventName === 'session_started')
-      expect(sessionStarts).toHaveLength(2)
-      sessionStarts.forEach(event => {
-        expect(event).not.toHaveProperty('deviceType')
-        expect(event.properties).toBeUndefined()
-      })
-    })
-
-    it('sends login_succeeded without device fields when JavaScript did not capture them', async () => {
-      const transaction = createOneLoginTransaction()
+    async function signIn(headers: Record<string, string>, inviteToken?: string) {
+      const transaction = createOneLoginTransaction(undefined, inviteToken)
       await saveOneLoginTransaction(transaction)
-      await request(buildApp())
+      const response = await request(buildApp())
         .get('/sign-in/callback')
         .query({ code: 'code', state: transaction.state })
-        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
+        .set({ ...headers, Cookie: `${oneLoginTransactionCookieName}=${transaction.id}` })
         .expect(302)
+      return { transaction, response }
+    }
+
+    it('attaches device details from the request headers to login_succeeded only', async () => {
+      const { transaction } = await signIn(androidChrome)
+
       expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
         eventName: 'login_succeeded',
         sessionId: transaction.id,
         pagePath: '/sign-in/callback',
         userId: 'registered-user-id',
-        properties: { registeredUserStatus: 'ACTIVE' },
+        ...androidDevice,
       })
+      const sessionStart = mockedTrackServerAnalyticsEvent.mock.calls
+        .map(([event]) => event)
+        .find(event => event.eventName === 'session_started')
+      expect(sessionStart).not.toHaveProperty('deviceType')
+      expect(sessionStart.properties).toBeUndefined()
     })
 
-    it('never attaches device fields to registration and discards the stash after success', async () => {
-      const agent = request.agent(buildApp(device))
-      await agent.post('/device').expect(204)
-      const transaction = createOneLoginTransaction(undefined, 'invite-token')
-      await saveOneLoginTransaction(transaction)
-      await agent
-        .get('/sign-in/callback')
-        .query({ code: 'code', state: transaction.state })
-        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
-        .expect(302)
+    it('attaches device details from the request headers to registration_succeeded', async () => {
+      const { transaction } = await signIn(androidChrome, 'invite-token')
+
       expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
         eventName: 'registration_succeeded',
         sessionId: transaction.id,
         pagePath: '/sign-in/callback',
         userId: 'registered-user-id',
-        properties: { registeredUserStatus: 'ACTIVE' },
+        ...androidDevice,
       })
-      await agent.get('/device').expect('null')
     })
 
-    it('retains the stashed details when sign-in fails so the visitor can retry', async () => {
-      const agent = request.agent(buildApp(device))
-      await agent.post('/device').expect(204)
-      const transaction = createOneLoginTransaction()
-      await saveOneLoginTransaction(transaction)
-      await agent
-        .get('/sign-in/callback')
-        .query({ error: 'access_denied' })
-        .set('Cookie', `${oneLoginTransactionCookieName}=${transaction.id}`)
-        .expect(302)
-      await agent.get('/device').expect(device)
+    it('falls back to the user agent when the browser sends no Client Hints', async () => {
+      await signIn({
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      })
+
       expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith(
         expect.objectContaining({
-          eventName: 'login_failed',
-          properties: { failureReason: 'callback_error_or_missing_params' },
+          eventName: 'login_succeeded',
+          deviceType: 'mobile',
+          properties: {
+            registeredUserStatus: 'ACTIVE',
+            os: { name: 'iOS', version: '17' },
+            deviceModel: 'iPhone',
+            browser: { name: 'Safari' },
+          },
         }),
       )
+    })
+
+    it('never sets a web session cookie during sign-in', async () => {
+      const { response } = await signIn(androidChrome)
+      expect(String(response.headers['set-cookie'])).not.toContain('hmpps-people-on-probation-ui.session=')
     })
   })
 

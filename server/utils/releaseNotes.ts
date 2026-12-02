@@ -88,6 +88,11 @@ export function parseReleaseNotes(markdown: string): ReleaseNote[] {
   return releases
 }
 
-export const releaseNotes: ReleaseNote[] = parseReleaseNotes(
-  readFileSync(path.resolve(process.cwd(), 'RELEASE_NOTES.md'), 'utf8'),
-)
+let releaseNotes: ReleaseNote[] | undefined
+
+export function getReleaseNotes(): ReleaseNote[] {
+  if (!releaseNotes) {
+    releaseNotes = parseReleaseNotes(readFileSync(path.resolve(process.cwd(), 'RELEASE_NOTES.md'), 'utf8'))
+  }
+  return releaseNotes
+}

@@ -1,5 +1,4 @@
 import { AnalyticsClient } from './lib/analytics/client'
-import { buildDeviceInfo, type ClientHints, type DeviceInfo } from './lib/analytics/deviceInfo'
 import { createEvent, type CreateEventContext } from './lib/analytics/events'
 import {
   resolveInteractionElementId,
@@ -7,7 +6,6 @@ import {
   isClickInsideTrackedDetails,
 } from './lib/analytics/interactions'
 import { computeScrollDepthPercent } from './lib/analytics/scrollDepth'
-import { detectDeviceType } from './lib/analytics/deviceType'
 
 const APPLICATION = 'hmpps-people-on-probation-ui'
 const ENDPOINT = '/analytics/events'
@@ -19,36 +17,6 @@ function generateId(): string {
     const random = Math.floor(Math.random() * 16)
     const value = char === 'x' ? random : (random % 4) + 8
     return value.toString(16)
-  })
-}
-
-// Not yet in TypeScript's DOM lib — both are Chromium only.
-type NavigatorWithDeviceHints = Navigator & {
-  connection?: { effectiveType?: string; saveData?: boolean }
-  userAgentData?: { getHighEntropyValues: (hints: string[]) => Promise<ClientHints> }
-}
-
-function readClientHints(): Promise<ClientHints | undefined> {
-  const { userAgentData } = window.navigator as NavigatorWithDeviceHints
-  if (!userAgentData) return Promise.resolve(undefined)
-  return userAgentData.getHighEntropyValues(['model', 'platformVersion']).catch(() => undefined)
-}
-
-function collectDeviceInfo(): Promise<DeviceInfo> {
-  return readClientHints().then(clientHints => {
-    const navigator = window.navigator as NavigatorWithDeviceHints
-    return buildDeviceInfo({
-      userAgent: navigator.userAgent,
-      maxTouchPoints: navigator.maxTouchPoints,
-      screenWidth: window.screen.width,
-      screenHeight: window.screen.height,
-      pixelRatio: window.devicePixelRatio,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      connectionType: navigator.connection?.effectiveType,
-      saveData: navigator.connection?.saveData,
-      clientHints,
-    })
   })
 }
 
@@ -71,8 +39,6 @@ function initialiseAnalytics() {
     const eventContext = (): CreateEventContext => ({
       generateId,
       now: () => new Date(),
-      userAgent: window.navigator.userAgent,
-      maxTouchPoints: window.navigator.maxTouchPoints,
       pagePath: window.location.pathname,
       application: APPLICATION,
       // document.referrer is fixed for the lifetime of the document, so
@@ -81,26 +47,6 @@ function initialiseAnalytics() {
       referrer: window.document.referrer,
       origin: window.location.origin,
     })
-
-    // Signed-out pages only detect device categories for the next sign-in.
-    // Authenticated page views, exits and interactions never collect them.
-    if (document.getElementById('pop-analytics')?.dataset.signedIn !== 'true') {
-      collectDeviceInfo()
-        .then(({ os, deviceModel, browser }) =>
-          client.send({
-            ...createEvent(eventContext(), 'page_viewed', {
-              ...(os ? { os } : {}),
-              ...(deviceModel ? { deviceModel } : {}),
-              ...(browser ? { browser: { name: browser.name } } : {}),
-            }),
-            deviceType: detectDeviceType(window.navigator.userAgent, window.navigator.maxTouchPoints),
-          }),
-        )
-        .catch(() => {
-          // Analytics must never break the page it's running on.
-        })
-      return
-    }
 
     const sendPageViewed = () => client.send(createEvent(eventContext(), 'page_viewed'))
 

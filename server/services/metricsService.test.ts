@@ -55,4 +55,48 @@ describe('MetricsService', () => {
       size: 1000,
     })
   })
+
+  it.each([
+    ['id-1', 'id-1'],
+    ['id-1', 'id-2', 'id-1'],
+  ])('rejects repeated cursors in sequence %j', async (...ids) => {
+    const record = { crn: 'X000001', viewedAt: '2026-07-01T10:00:00Z', pagePath: '/', timeOnPageSeconds: 5 }
+    client.getPageViewRecords.mockReset().mockRejectedValue(new Error('Unexpected extra request'))
+    ids.forEach(id =>
+      client.getPageViewRecords.mockResolvedValueOnce({
+        ...query,
+        content: [record],
+        next: { viewedAt: record.viewedAt, id },
+      }),
+    )
+    const batches = service.pageViewRecords(query)
+    for (let index = 0; index < ids.length - 1; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(batches.next()).resolves.toEqual({ done: false, value: [record] })
+    }
+    await expect(batches.next()).rejects.toThrow('Page view export received a repeated cursor')
+    await expect(batches.next()).resolves.toEqual({ done: true, value: undefined })
+    expect(client.getPageViewRecords).toHaveBeenCalledTimes(ids.length)
+  })
+
+  it('rejects an empty batch with a next cursor without fetching another batch', async () => {
+    client.getPageViewRecords.mockReset().mockResolvedValue({
+      ...query,
+      content: [],
+      next: { viewedAt: '2026-07-01T10:00:00Z', id: 'id-1' },
+    })
+    const batches = service.pageViewRecords(query)
+    await expect(batches.next()).rejects.toThrow('Page view export received an empty batch with a next cursor')
+    await expect(batches.next()).resolves.toEqual({ done: true, value: undefined })
+    expect(client.getPageViewRecords).toHaveBeenCalledTimes(1)
+  })
+
+  it('yields the final non-empty batch when there is no next cursor', async () => {
+    const record = { crn: 'X000001', viewedAt: '2026-07-01T10:00:00Z', pagePath: '/', timeOnPageSeconds: 5 }
+    client.getPageViewRecords.mockReset().mockResolvedValue({ ...query, content: [record], next: null })
+    const batches = service.pageViewRecords(query)
+    await expect(batches.next()).resolves.toEqual({ done: false, value: [record] })
+    await expect(batches.next()).resolves.toEqual({ done: true, value: undefined })
+    expect(client.getPageViewRecords).toHaveBeenCalledTimes(1)
+  })
 })

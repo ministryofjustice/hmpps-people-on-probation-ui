@@ -95,6 +95,8 @@ month, and accepts at most 12 months. Dates and generated times use Europe/Londo
 The Pages tab links to a CSV download of every signed-in page view in the selected date range
 (CRN, date, time, page name, time on page and page path). Page names come from
 `server/utils/pageNames.ts`, and each download sends an `ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED` audit event.
+If the API repeats a pagination cursor or returns an empty batch with a next cursor, the download fails
+instead of looping indefinitely or silently completing an incomplete CSV.
 Device breakdowns count anonymous sign-ins, not people.
 Monthly tables show one bar chart per figure by default, with a Chart/Table toggle. Charts are
 server-rendered SVG (`server/utils/metricsCharts.ts`), so they need no JavaScript or chart library.
@@ -114,7 +116,8 @@ list sends an `ADMIN_METRICS_RECORDS_VIEWED` audit event.
 
 Record user-facing production launches in [RELEASE_NOTES.md](./RELEASE_NOTES.md),
 including the date a feature flag was enabled rather than just its merge date.
-The file is validated once at startup and displayed alongside monthly usage.
+The file is loaded and validated on the first dashboard request, then cached and displayed alongside monthly usage.
+Missing or malformed release notes fail that request, not application startup; with the metrics flag off the file is not read.
 
 All variables are configured in `.env` (copy from `.env.example`). The key ones are:
 
@@ -263,12 +266,12 @@ If you hit HMPPS Auth's own "Access denied" page mid-flow despite following the 
 
 ## Analytics device details
 
-Device details are counted anonymously once per successful sign-in, only on `login_succeeded`. Before sign-in, the browser sends a detection `page_viewed` event to the analytics proxy, which stashes allowlisted categories once in the Redis-backed web session and strips all device fields before forwarding the event. The One Login callback attaches the stash to `login_succeeded` and deletes it. Registration, session and authenticated browser events never carry device details.
+Device details are counted anonymously once per successful sign-in, on `login_succeeded` or, for a new user's first sign-in, `registration_succeeded`. The server works them out from the headers of the One Login callback request (`/sign-in/callback`), so nothing is stored in the browser or in a session before sign-in, and the browser never collects or sends device details. Signed-out pages don't load the analytics script. Other registration events, session events and browser events never carry device details, and the analytics proxy strips any device fields a client sends.
 
-The values are worked out in `assets/js/lib/analytics/deviceInfo.ts`:
+The values are worked out in `server/utils/analyticsDevice.ts` and `server/utils/deviceInfo.ts`:
 
-- Chrome, Edge and Samsung Internet give the real OS version and device model through Client Hints (`navigator.userAgentData.getHighEntropyValues`).
-- Other browsers fall back to the user-agent string.
+- Chrome, Edge and Samsung Internet give the real OS version and device model through the `Sec-CH-UA-Platform`, `Sec-CH-UA-Platform-Version` and `Sec-CH-UA-Model` Client Hints headers. Every response sends `Accept-CH: Sec-CH-UA-Platform-Version, Sec-CH-UA-Model` so Chromium includes them on later requests to the service, including the callback.
+- Other browsers, or a Chromium browser that hasn't received `Accept-CH` yet, fall back to the user-agent string.
 
 ```json
 {
@@ -278,22 +281,22 @@ The values are worked out in `assets/js/lib/analytics/deviceInfo.ts`:
 }
 ```
 
-When a value isn't known, it's left out rather than sent as `null`. `deviceType` is an optional top-level field on `login_succeeded` only (`desktop`, `tablet`, `mobile` or `unknown`). Without browser detection, the login is sent without device fields and counted as unknown. OS and browser names and device models are capped at 100 characters; OS versions at 50. Browser versions, screen/viewport dimensions and connection details are not sent.
+When a value isn't known, it's left out rather than sent as `null`. `deviceType` is an optional top-level field on `login_succeeded` and `registration_succeeded` only (`desktop`, `tablet`, `mobile` or `unknown`). Without a user-agent, `deviceType` is `unknown` and the other fields are left out. OS and browser names and device models are capped at 100 characters; OS versions at 50. Browser versions, screen/viewport dimensions and connection details are not sent.
 
 ### Browser detection capabilities
 
-The table describes local detection. Only the browser **name**, never its version, is sent with the sign-in.
+The table describes what's detected. Only the browser **name**, never its version, is sent with the sign-in.
 
 | Scenario | `deviceType` | `os` | `browser` | `deviceModel` |
 |---|---|---|---|---|
 | iPhone, Safari, iOS 18 or earlier | `mobile` | `iOS` with version | `Safari` with version | `iPhone` |
 | iPhone, Safari 26 or later | `mobile` | `iOS` with version, taken from Safari's version | `Safari` with version | `iPhone` |
 | iPhone, Chrome, Firefox or Edge | `mobile` | `iOS` with real version | `Chrome` / `Firefox` / `Edge` with version | `iPhone` |
-| iPad, default desktop mode (sends a Mac user-agent) | `tablet` | `iPadOS`, no version | `Safari` with version | `iPad` |
+| iPad, default desktop mode (sends a Mac user-agent) | `desktop` | `macOS`, no version | `Safari` with version | none |
 | iPad with an iPad user-agent, iPadOS 18 or earlier | `tablet` | `iPadOS` with version | `Safari` with version | `iPad` |
 | iPad with an iPad user-agent, Safari 26 or later | `tablet` | `iPadOS` with version, taken from Safari's version | `Safari` with version | `iPad` |
 | Android phone, Chrome, Edge or Samsung Internet | `mobile` | `Android` with real version | browser with version | real model, e.g. `Pixel 7a` |
-| Android phone, Chrome, when Client Hints fail | `mobile` | `Android`, no version | `Chrome` with version | none |
+| Android phone, Chrome, without Client Hints | `mobile` | `Android`, no version | `Chrome` with version | none |
 | Android, browser with a full user-agent (e.g. older Samsung Internet) | `mobile` | `Android` with version | browser with version | model from the user-agent, e.g. `SM-A146B` |
 | Android, in-app browser (Android WebView, e.g. a link opened from an email or messaging app) | `mobile` | `Android` with version | `Android WebView` with Chrome version | model from the user-agent, e.g. `SM-G960F` |
 | Android phone, Firefox | `mobile` | `Android` with version | `Firefox` with version | none |
@@ -302,13 +305,13 @@ The table describes local detection. Only the browser **name**, never its versio
 | Windows, Firefox | `desktop` | `Windows`, no version | `Firefox` with version | none |
 | Mac, Chrome or Edge | `desktop` | `macOS` with real version | browser with version | none |
 | Mac, Safari or Firefox | `desktop` | `macOS`, no version | browser with version | none |
-| Chromebook | `desktop` | `ChromeOS` with the build's major number (no version if Client Hints fail) | `Chrome` with version | none |
+| Chromebook | `desktop` | `ChromeOS` with the build's major number (no version without Client Hints) | `Chrome` with version | none |
 | Linux | `desktop` | `Linux`, no version | browser with version | none |
 | No user-agent | `unknown` | left out | left out | left out |
 
 All versions are major versions only, for example `17` rather than `17.4`.
 
-Ordinary page views still record `referrerPath` when the person came from another page of this service, independently of device detection.
+Ordinary page views still record `referrerPath` when the person came from another page of this service.
 
 ### Why some values are missing
 
@@ -321,8 +324,8 @@ Ordinary page views still record `referrerPath` when the person came from anothe
   - a real iOS 18 device always sends Safari `Version/18`, so it keeps 18.
 - **iPhone and iPad models:** Apple doesn't expose the exact model to websites, so only the family is recorded (`iPhone` or `iPad`).
 - **Chrome, Firefox and Edge on iOS** aren't frozen. They send their own user-agent with the real iOS version, e.g. `OS 27_1`.
-- **iPads in desktop mode** are told apart from Macs by their touch screen (`navigator.maxTouchPoints > 1`).
-- **JavaScript disabled or detection unavailable:** `login_succeeded` omits device fields; the API counts this sign-in as unknown. Other server events always omit device details.
+- **iPads in desktop mode** send a Mac user-agent. Only the browser's touch-point count tells them apart from a Mac, and that isn't sent in request headers, so they're recorded as a Mac.
+- **No Client Hints:** Safari and Firefox never send them, and Chromium only sends the OS version and model after a response from the service has asked for them. The values then come from the user-agent alone.
 
 ## Documents
 

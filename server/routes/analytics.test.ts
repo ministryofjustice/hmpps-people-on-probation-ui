@@ -32,7 +32,6 @@ function buildApp(): Express {
   app.use(express.json())
   app.use(setUpWebSession())
   app.use('/analytics', analyticsRoutes())
-  app.get('/device', (req, res) => res.json(req.session.analyticsDevice ?? null))
   return app
 }
 
@@ -89,52 +88,18 @@ describe('POST /analytics/events', () => {
     expect(postAnalyticsEventMock.mock.calls[0][0]).not.toHaveProperty('deviceType')
   })
 
-  it('stashes only sanitised allowlisted fields once in the signed-out web session', async () => {
-    const agent = request.agent(buildApp())
-    const response = await agent
+  it('never creates a web session or cookie for a signed-out visitor', async () => {
+    const response = await request(buildApp())
       .post('/analytics/events')
       .send(
         buildEvent({
           deviceType: 'mobile',
-          properties: {
-            os: { name: ` \n${'a'.repeat(120)}`, version: 'v'.repeat(70), secret: 'not allowed' },
-            deviceModel: 'm'.repeat(150),
-            browser: { name: 'b'.repeat(120), version: 'not allowed' },
-            screenWidth: 100,
-            email: 'not stored',
-          },
+          properties: { os: { name: 'Android' }, deviceModel: 'Pixel', browser: { name: 'Chrome' } },
         }),
       )
       .expect(202)
 
-    expect(String(response.headers['set-cookie'])).toContain('SameSite=Lax')
-    const stored = {
-      deviceType: 'mobile',
-      os: { name: 'a'.repeat(100), version: 'v'.repeat(50) },
-      deviceModel: 'm'.repeat(100),
-      browser: { name: 'b'.repeat(100) },
-    }
-    await agent.get('/device').expect(stored)
-    await agent
-      .post('/analytics/events')
-      .send(buildEvent({ deviceType: 'tablet', properties: { os: { name: 'replacement' } } }))
-      .expect(202)
-    await agent.get('/device').expect(stored)
-    expect(postAnalyticsEventMock.mock.calls[0][0]).toMatchObject({ properties: { email: 'not stored' } })
-    expect(postAnalyticsEventMock.mock.calls[0][0]).not.toHaveProperty('deviceType')
-  })
-
-  it('does not stash invalid or empty device fields', async () => {
-    const agent = request.agent(buildApp())
-    await agent
-      .post('/analytics/events')
-      .send({
-        ...buildEvent(),
-        deviceType: 'invalid',
-        properties: { os: { name: 123, version: [] }, deviceModel: ' \n ', browser: { name: {} } },
-      })
-      .expect(202)
-    await agent.get('/device').expect('null')
+    expect(response.headers['set-cookie']).toBeUndefined()
   })
 
   it.each(['page_viewed', 'page_exited', 'interaction_clicked', 'login_succeeded'] as const)(
@@ -161,13 +126,6 @@ describe('POST /analytics/events', () => {
       expect(event.properties).toEqual({ durationSeconds: 42 })
     },
   )
-
-  it('does not stash device details for signed-in visitors', async () => {
-    const cookie = await createAppSessionCookie('X123456')
-    const agent = request.agent(buildApp())
-    await agent.post('/analytics/events').set('Cookie', cookie).send(buildEvent()).expect(202)
-    await agent.get('/device').expect('null')
-  })
 
   it('acks immediately without calling the API client when analytics is disabled by feature flag', async () => {
     config.features.analytics = false

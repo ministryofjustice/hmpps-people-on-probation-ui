@@ -72,6 +72,8 @@ describe('GET /documents', () => {
 
     expect(response.text).toContain('Documents')
     expect(response.text).toContain('href="/documents/doc-1"')
+    expect(response.text).toContain('data-tracking-id="documents_view"')
+    expect(response.text).not.toContain('data-tracking-id="documents_view_doc-1"')
     expect(response.text).toContain(
       '<span class="pop-requirement-card__title">Your court order added on 15 January 2026</span>',
     )

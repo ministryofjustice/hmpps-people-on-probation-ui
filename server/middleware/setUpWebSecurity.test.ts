@@ -42,4 +42,10 @@ describe('setUpWebSecurity', () => {
 
     expect(response.headers['referrer-policy']).toEqual('same-origin')
   })
+
+  it('asks Chromium for the OS version and model Client Hints used on sign-in analytics', async () => {
+    const response = await request(testApp()).get('/other').expect(200)
+
+    expect(response.headers['accept-ch']).toEqual('Sec-CH-UA-Platform-Version, Sec-CH-UA-Model')
+  })
 })

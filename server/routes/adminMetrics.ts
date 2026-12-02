@@ -4,7 +4,7 @@ import { Router } from 'express'
 import config from '../config'
 import adminAccessGuard from '../auth/adminAccessGuard'
 import type { Services } from '../services'
-import { releaseNotes } from '../utils/releaseNotes'
+import { getReleaseNotes } from '../utils/releaseNotes'
 import metricsView from '../utils/metricsView'
 import { metricsDate } from '../utils/metricsFilters'
 import logger from '../../logger'
@@ -238,7 +238,7 @@ export default function adminMetricsRoutes(services: {
       ...range,
       generatedAt,
       filtersApplied,
-      ...metricsView(metrics, releaseNotes, range.months, { from: range.from, to: range.to }),
+      ...metricsView(metrics, getReleaseNotes(), range.months, { from: range.from, to: range.to }),
     })
   })
   return router

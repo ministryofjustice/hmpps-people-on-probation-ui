@@ -56,6 +56,7 @@ export function trackServerAnalyticsEvent(params: {
   deviceType?: AnalyticsEvent['deviceType']
   userId?: string
 }): void {
+  const isSignInEvent = params.eventName === 'login_succeeded' || params.eventName === 'registration_succeeded'
   const event: AnalyticsEvent = {
     eventId: randomUUID(),
     eventName: params.eventName,
@@ -67,9 +68,9 @@ export function trackServerAnalyticsEvent(params: {
     sessionId: params.sessionId ?? randomUUID(),
     userId: params.userId,
     application: APPLICATION_NAME,
-    ...(params.eventName === 'login_succeeded' && params.deviceType ? { deviceType: params.deviceType } : {}),
+    ...(isSignInEvent && params.deviceType ? { deviceType: params.deviceType } : {}),
     pagePath: params.pagePath,
-    properties: params.eventName === 'login_succeeded' ? params.properties : withoutDeviceProperties(params.properties),
+    properties: isSignInEvent ? params.properties : withoutDeviceProperties(params.properties),
   }
 
   postAnalyticsEvent(event).catch(err => logger.warn({ err }, 'Failed to track server analytics event'))

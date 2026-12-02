@@ -1,4 +1,7 @@
+import type { IncomingHttpHeaders } from 'http'
 import type { AnalyticsDeviceType } from '../data/peopleOnProbationApiClient'
+import { buildDeviceInfo } from './deviceInfo'
+import { detectDeviceType } from './deviceType'
 
 export type AnalyticsDevice = {
   deviceType?: AnalyticsDeviceType
@@ -21,7 +24,7 @@ function text(value: unknown, maxLength: number): string | undefined {
   )
 }
 
-export function sanitiseAnalyticsDevice(deviceType: unknown, properties: unknown): AnalyticsDevice | undefined {
+function sanitiseAnalyticsDevice(deviceType: unknown, properties: unknown): AnalyticsDevice | undefined {
   const source = record(properties)
   const os = record(source.os)
   const browser = record(source.browser)
@@ -38,6 +41,38 @@ export function sanitiseAnalyticsDevice(deviceType: unknown, properties: unknown
     ...(browserName ? { browser: { name: browserName } } : {}),
   }
   return Object.keys(device).length ? device : undefined
+}
+
+// Client Hints arrive as structured-field strings, e.g. "Android" in quotes.
+function clientHint(value: string | string[] | undefined): string | undefined {
+  const match = typeof value === 'string' ? /^"((?:[^"\\]|\\.)*)"$/.exec(value.trim()) : null
+  return match ? match[1].replace(/\\(.)/g, '$1') || undefined : undefined
+}
+
+// Client Hints that Chromium only sends once a response has asked for them.
+export const ACCEPT_CLIENT_HINTS = 'Sec-CH-UA-Platform-Version, Sec-CH-UA-Model'
+
+/**
+ * Works out the device from the sign-in callback request, so nothing has to
+ * be stored on the device or in a session before sign-in. maxTouchPoints
+ * isn't sent in headers, so an iPad in desktop mode reads as a Mac.
+ */
+export function deviceFromRequestHeaders(headers: IncomingHttpHeaders): AnalyticsDevice | undefined {
+  const userAgent = typeof headers['user-agent'] === 'string' ? headers['user-agent'] : undefined
+  const { os, browser, deviceModel } = buildDeviceInfo({
+    userAgent,
+    maxTouchPoints: 0,
+    clientHints: {
+      platform: clientHint(headers['sec-ch-ua-platform']),
+      platformVersion: clientHint(headers['sec-ch-ua-platform-version']),
+      model: clientHint(headers['sec-ch-ua-model']),
+    },
+  })
+  return sanitiseAnalyticsDevice(detectDeviceType(userAgent), {
+    os,
+    deviceModel,
+    ...(browser ? { browser: { name: browser.name } } : {}),
+  })
 }
 
 const DEVICE_FIELDS = new Set([

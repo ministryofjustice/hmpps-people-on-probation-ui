@@ -47,10 +47,17 @@ export default class MetricsService {
   /** Every signed-in page view in the period, oldest first, fetched from the API in batches. */
   async *pageViewRecords(query: MetricsQuery): AsyncGenerator<PageViewRecord[]> {
     let after: { afterViewedAt: string; afterId: string } | undefined
+    const seenCursors = new Set<string>()
     do {
       // Each batch needs the previous batch's position, so they can't be fetched in parallel.
       // eslint-disable-next-line no-await-in-loop
       const batch = await this.client.getPageViewRecords({ ...query, ...after, size: PAGE_VIEW_BATCH_SIZE })
+      if (batch.next) {
+        if (!batch.content.length) throw new Error('Page view export received an empty batch with a next cursor')
+        const cursor = JSON.stringify([batch.next.viewedAt, batch.next.id])
+        if (seenCursors.has(cursor)) throw new Error('Page view export received a repeated cursor')
+        seenCursors.add(cursor)
+      }
       if (batch.content.length) yield batch.content
       after = batch.next ? { afterViewedAt: batch.next.viewedAt, afterId: batch.next.id } : undefined
     } while (after)

@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { parseReleaseNotes, releaseNotes } from './releaseNotes'
+import { getReleaseNotes, parseReleaseNotes } from './releaseNotes'
 
 const header = '| Prod date | Feature | Description | Feature flag | Pages | PR |'
 const separator = '|---|---|---|---|---|---|'
@@ -104,26 +104,51 @@ describe('parseReleaseNotes', () => {
   })
 })
 
-describe('releaseNotes', () => {
+describe('getReleaseNotes', () => {
   afterEach(() => jest.restoreAllMocks())
 
   it('parses the real release notes and keeps them newest first', () => {
     const markdown = fs.readFileSync(path.resolve(process.cwd(), 'RELEASE_NOTES.md'), 'utf8')
+    const releaseNotes = getReleaseNotes()
     expect(releaseNotes).toEqual(parseReleaseNotes(markdown))
     expect(releaseNotes.length).toBeGreaterThan(0)
     const dates = releaseNotes.map(release => release.prodDate)
     expect(dates).toEqual([...dates].sort().reverse())
   })
 
-  it('reads the file once when the module starts, not on subsequent imports or parsing', () => {
+  it('reads nothing on import and caches the first successful load', () => {
     const readFile = jest.spyOn(fs, 'readFileSync')
+    const filePath = path.resolve(process.cwd(), 'RELEASE_NOTES.md')
     jest.isolateModules(() => {
       const first = jest.requireActual<typeof import('./releaseNotes')>('./releaseNotes')
       const second = jest.requireActual<typeof import('./releaseNotes')>('./releaseNotes')
-      expect(second.releaseNotes).toBe(first.releaseNotes)
       first.parseReleaseNotes(table())
+      expect(readFile.mock.calls.filter(([file]) => file === filePath)).toEqual([])
+      expect(second.getReleaseNotes()).toBe(first.getReleaseNotes())
     })
-    const reads = readFile.mock.calls.filter(([file]) => file === path.resolve(process.cwd(), 'RELEASE_NOTES.md'))
-    expect(reads).toEqual([[path.resolve(process.cwd(), 'RELEASE_NOTES.md'), 'utf8']])
+    const reads = readFile.mock.calls.filter(([file]) => file === filePath)
+    expect(reads).toEqual([[filePath, 'utf8']])
+  })
+
+  it.each(['missing', 'malformed'])('defers %s file errors until loading and allows retry', failure => {
+    const filePath = path.resolve(process.cwd(), 'RELEASE_NOTES.md')
+    const originalReadFile = fs.readFileSync
+    let broken = true
+    jest.spyOn(fs, 'readFileSync').mockImplementation((file, options) => {
+      if (file === filePath) {
+        if (!broken) return table()
+        if (failure === 'missing') throw new Error('Release notes file is missing')
+        return 'Malformed release notes'
+      }
+      return originalReadFile(file, options)
+    })
+    jest.isolateModules(() => {
+      const module = jest.requireActual<typeof import('./releaseNotes')>('./releaseNotes')
+      expect(() => module.getReleaseNotes()).toThrow(
+        failure === 'missing' ? 'Release notes file is missing' : 'missing release notes table',
+      )
+      broken = false
+      expect(module.getReleaseNotes()).toEqual(parseReleaseNotes(table()))
+    })
   })
 })

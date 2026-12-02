@@ -1,4 +1,4 @@
-import metricsView, { metricsTable } from './metricsView'
+import metricsView, { metricsTable, monthKey } from './metricsView'
 import metricsFixture from '../testutils/metrics'
 import type { ReleaseNote } from './releaseNotes'
 import type { Metrics } from '../services/metricsService'
@@ -12,7 +12,10 @@ describe('metrics view model', () => {
 
   it('joins releases to their login month and counts features at month boundaries', () => {
     const { sections } = metricsView(metricsFixture(), releases, ['2026-06', '2026-07', '2026-08'])
-    const features = sections[0].tables[1].rows[0].at(-1)
+    const monthlyLogins = sections[0].tables[1].rows
+    expect(monthlyLogins.map(row => row[0].text)).toEqual(['2026-06', '2026-07', '2026-08'])
+    expect(monthlyLogins[0].at(-1).text).toBe('None')
+    const features = monthlyLogins[1].at(-1)
     expect(features.html).toBe(
       '<ul class="govuk-list govuk-list--bullet govuk-!-margin-bottom-0"><li>First feature</li><li>Second feature</li></ul>',
     )
@@ -156,5 +159,46 @@ describe('metrics view model', () => {
       attributes: { 'data-sort-value': 1234 },
     })
     expect(table.rows[0][2]).toMatchObject({ text: 'Not available', attributes: { 'data-sort-value': '' } })
+  })
+
+  it.each([
+    ['2026-07', '2026-07'],
+    ['2026-07-01', '2026-07'],
+    ['2026-07-01T00:00:00Z', '2026-07'],
+    [' 2026-07 ', '2026-07'],
+    ['2026-13', undefined],
+    ['July 2026', undefined],
+    ['2026-071', undefined],
+    [undefined, undefined],
+  ])('reads %j as the month %j', (value, expected) => {
+    expect(monthKey(value)).toBe(expected)
+  })
+
+  it('builds every monthly table from the selected months, whatever format or gaps the API returns', () => {
+    const metrics = metricsFixture()
+    metrics.logins.monthly = [
+      { ...metrics.logins.monthly[0], month: '2026-07-01' },
+      { ...metrics.logins.monthly[0], month: 'bad' },
+    ]
+    metrics.invites.monthly = []
+    metrics.sessions.monthly = [{ ...metrics.sessions.monthly[0], month: '2026-07-01T00:00:00Z' }]
+    metrics.pages.monthly = [{ ...metrics.pages.monthly[0], month: '2026-07-01' }]
+
+    const { sections } = metricsView(metrics, releases, ['2026-06', '2026-07'])
+    const table = (id: string, index = 1) => sections.find(s => s.id === id).tables[index]
+
+    const logins = table('logins')
+    expect(logins.rows.map(row => row[0].text)).toEqual(['2026-06', '2026-07'])
+    expect(logins.rows[0].slice(1, -1).every(cell => cell.text === 'Not available')).toBe(true)
+    expect(logins.rows[1][1].text).not.toBe('Not available')
+    expect(logins.charts[0].svg).toContain('June 2026: Not available')
+
+    const invites = table('invites')
+    expect(invites.rows).toHaveLength(2)
+    expect(invites.rows.flatMap(row => row.slice(1)).every(cell => cell.text === 'Not available')).toBe(true)
+
+    expect(table('sessions').rows[1][1].text).not.toBe('Not available')
+    const pageViews = sections.find(s => s.id === 'pages').tables.find(t => t.id === 'monthly-page-views')
+    expect(pageViews.rows.map(row => row[1].text)).toEqual(['0', '1,000'])
   })
 })

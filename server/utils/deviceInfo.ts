@@ -1,8 +1,8 @@
 import { isIpadInDesktopMode } from './deviceType'
 
-// The subset of navigator.userAgentData.getHighEntropyValues() we ask for.
-// Only Chromium browsers (Chrome, Edge, Samsung Internet) implement it, so
-// it's absent on Safari and Firefox.
+// Read from the Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version and
+// Sec-CH-UA-Model request headers. Only Chromium browsers (Chrome, Edge,
+// Samsung Internet) send them, so they're absent on Safari and Firefox.
 export type ClientHints = {
   platform?: string
   platformVersion?: string
@@ -11,15 +11,9 @@ export type ClientHints = {
 
 export type DeviceEnvironment = {
   userAgent: string | undefined | null
+  // Not sent in request headers, so the server always passes 0 and an iPad
+  // in desktop mode reads as a Mac.
   maxTouchPoints: number
-  screenWidth: number
-  screenHeight: number
-  pixelRatio: number
-  viewportWidth: number
-  viewportHeight: number
-  // Chromium only (Network Information API).
-  connectionType?: string
-  saveData?: boolean
   clientHints?: ClientHints
 }
 
@@ -32,13 +26,6 @@ export type DeviceInfo = {
   os?: NameAndVersion
   browser?: NameAndVersion
   deviceModel?: string
-  screenWidth: number
-  screenHeight: number
-  pixelRatio: number
-  viewportWidth: number
-  viewportHeight: number
-  connectionType?: string
-  saveData?: boolean
 }
 
 // Order matters: Android WebView (in-app browsers, marked "; wv)"), Edge,
@@ -151,10 +138,8 @@ function detectBrowser(ua: string): NameAndVersion | undefined {
 }
 
 /**
- * Builds the device properties attached to page_viewed events, used to
- * understand how old or low-end the devices people use are. Takes every
- * browser value as a plain argument (like detectDeviceType) so it stays a
- * pure function that can be unit tested without DOM globals.
+ * Builds the device properties attached to sign-in analytics events, used to
+ * understand how old or low-end the devices people use are.
  */
 export function buildDeviceInfo(env: DeviceEnvironment): DeviceInfo {
   const ua = env.userAgent ?? ''
@@ -163,13 +148,5 @@ export function buildDeviceInfo(env: DeviceEnvironment): DeviceInfo {
     os: osFromClientHints(env.clientHints) ?? osFromUserAgent(ua, env.maxTouchPoints),
     browser: detectBrowser(ua),
     deviceModel: detectDeviceModel(ua, env.maxTouchPoints, env.clientHints),
-    screenWidth: env.screenWidth,
-    screenHeight: env.screenHeight,
-    // Browser zoom makes this values like 1.100000023841858.
-    pixelRatio: Math.round(env.pixelRatio * 100) / 100,
-    viewportWidth: env.viewportWidth,
-    viewportHeight: env.viewportHeight,
-    connectionType: env.connectionType,
-    saveData: env.saveData,
   }
 }

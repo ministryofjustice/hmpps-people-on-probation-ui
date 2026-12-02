@@ -4,7 +4,6 @@ function baseContext(overrides: Partial<CreateEventContext> = {}): CreateEventCo
   return {
     generateId: () => 'event-id-1',
     now: () => new Date('2026-07-13T10:30:00.000Z'),
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36',
     pagePath: '/appointments',
     application: 'hmpps-people-on-probation-ui',
     ...overrides,
@@ -42,18 +41,6 @@ describe('createEvent', () => {
 
     expect(event.eventName).toBe('interaction_clicked')
     expect(event.properties).toEqual({ elementId: 'add_to_calendar' })
-  })
-
-  it('does not add device type even when the user agent is known', () => {
-    const event = createEvent(
-      baseContext({
-        userAgent:
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
-      }),
-      'page_viewed',
-    )
-
-    expect(event).not.toHaveProperty('deviceType')
   })
 
   it('never includes a userId field', () => {

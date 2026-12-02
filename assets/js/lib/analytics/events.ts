@@ -1,5 +1,3 @@
-import type { AnalyticsDeviceType } from './deviceType'
-
 export type AnalyticsEventName =
   | 'page_viewed'
   | 'page_exited'
@@ -23,7 +21,6 @@ export type AnalyticsEvent = {
   sessionId?: string
   userId?: string
   application: string
-  deviceType?: AnalyticsDeviceType
   pagePath: string
   properties?: Record<string, unknown>
 }
@@ -31,9 +28,6 @@ export type AnalyticsEvent = {
 export type CreateEventContext = {
   generateId: () => string
   now: () => Date
-  userAgent: string | undefined | null
-  // Needed alongside the user agent to spot iPads, which send a Mac one.
-  maxTouchPoints?: number
   pagePath: string
   application: string
   // Used only to derive referrerPath on page_viewed events (see

@@ -35,6 +35,7 @@ import { getOneLoginPublicJwk } from '../auth/oneLoginKeys'
 import AuditService from '../services/auditService'
 import type { RegisteredUserResponse, PeopleOnProbationApiErrorResponse } from '../data/peopleOnProbationApiClient'
 import { trackServerAnalyticsEvent } from '../services/analyticsService'
+import { deviceFromRequestHeaders } from '../utils/analyticsDevice'
 
 const ALREADY_REGISTERED_ERROR_CODE = 'USER_ALREADY_REGISTERED'
 
@@ -510,8 +511,7 @@ export default function setUpAuthentication(auditService?: AuditService): Router
         isRegistration ? 'User registration completed' : 'User signed in',
       )
 
-      const analyticsDevice = !isRegistration ? req.session?.analyticsDevice : undefined
-      if (req.session) delete req.session.analyticsDevice
+      const analyticsDevice = deviceFromRequestHeaders(req.headers)
 
       trackServerAnalyticsEvent({
         eventName: isRegistration ? 'registration_succeeded' : 'login_succeeded',

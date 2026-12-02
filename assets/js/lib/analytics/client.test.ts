@@ -7,7 +7,6 @@ function buildEvent(overrides: Partial<AnalyticsEvent> = {}): AnalyticsEvent {
     eventName: 'page_viewed',
     occurredAt: '2026-07-13T10:30:00.000Z',
     application: 'hmpps-people-on-probation-ui',
-    deviceType: 'desktop',
     pagePath: '/appointments',
     ...overrides,
   }

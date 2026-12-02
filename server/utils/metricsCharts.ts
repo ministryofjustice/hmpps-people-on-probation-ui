@@ -15,11 +15,13 @@ const CHAR_WIDTH = 6.2
 const escapeXml = (text: string) =>
   text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 
-const monthDate = (month: string) => new Date(`${month}-01T12:00:00Z`)
-const longMonth = (month: string) =>
-  new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(monthDate(month))
-const shortMonth = (month: string) =>
-  new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' }).format(monthDate(month))
+// A label that isn't a YYYY-MM month is shown as it is rather than failing the whole dashboard.
+const monthLabel = (month: string, options: Intl.DateTimeFormatOptions) => {
+  const date = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? new Date(`${month}-01T12:00:00Z`) : undefined
+  return date ? new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }).format(date) : month
+}
+const longMonth = (month: string) => monthLabel(month, { month: 'long', year: 'numeric' })
+const shortMonth = (month: string) => monthLabel(month, { month: 'short' })
 
 /** Rounds up to a round number in the given unit, so the axis maximum and its midpoint read cleanly. */
 export function niceMax(value: number, unit = 1): number {

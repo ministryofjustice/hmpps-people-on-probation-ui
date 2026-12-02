@@ -122,7 +122,6 @@ describe('trackServerAnalyticsEvent', () => {
   })
 
   it.each([
-    'registration_succeeded',
     'registration_failed',
     'login_failed',
     'session_started',
@@ -149,17 +148,20 @@ describe('trackServerAnalyticsEvent', () => {
     expect(event.properties).toEqual({ registeredUserStatus: 'ACTIVE' })
   })
 
-  it('includes optional device details only on login_succeeded', async () => {
-    const properties = { os: { name: 'Android', version: '16' }, browser: { name: 'Chrome' }, deviceModel: 'Pixel' }
-    trackServerAnalyticsEvent({
-      eventName: 'login_succeeded',
-      pagePath: '/sign-in/callback',
-      deviceType: 'mobile',
-      properties,
-    })
-    await new Promise(process.nextTick)
-    expect(postAnalyticsEventMock.mock.calls[0][0]).toMatchObject({ deviceType: 'mobile', properties })
-  })
+  it.each(['login_succeeded', 'registration_succeeded'] as const)(
+    'includes optional device details on %s',
+    async eventName => {
+      const properties = { os: { name: 'Android', version: '16' }, browser: { name: 'Chrome' }, deviceModel: 'Pixel' }
+      trackServerAnalyticsEvent({
+        eventName,
+        pagePath: '/sign-in/callback',
+        deviceType: 'mobile',
+        properties,
+      })
+      await new Promise(process.nextTick)
+      expect(postAnalyticsEventMock.mock.calls[0][0]).toMatchObject({ deviceType: 'mobile', properties })
+    },
+  )
 
   it('uses the provided sessionId when given', async () => {
     trackServerAnalyticsEvent({

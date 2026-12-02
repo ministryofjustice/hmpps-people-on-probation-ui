@@ -35,8 +35,8 @@
 {% endblock %}
 
 {% block bodyStart %}
-  {% if analyticsEnabled and not user.previewedByAdmin and not adminUser and not adminArea %}
-    <script id="pop-analytics" data-signed-in="{{ 'true' if user else 'false' }}" type="module" src="{{ '/assets/js/analytics.js' | assetMap }}"></script>
+  {% if user and analyticsEnabled and not user.previewedByAdmin and not adminUser and not adminArea %}
+    <script id="pop-analytics" type="module" src="{{ '/assets/js/analytics.js' | assetMap }}"></script>
   {% endif %}
 {% endblock %}
 
