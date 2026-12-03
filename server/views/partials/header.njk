@@ -14,7 +14,7 @@
   {% set citizenNav = [
     { href: "/", text: "Home", active: currentPage === "home" }
   ] %}
-  {% if chatbotEnabled %}
+  {% if chatbotEnabled and not user.previewedByAdmin %}
     {% set citizenNav = citizenNav.concat([
       { href: "/chat", text: "AI assistant", active: currentPage === "chat" }
     ]) %}

@@ -2,6 +2,8 @@ import type { Express } from 'express'
 import request from 'supertest'
 import { appWithAllRoutes, createAppSessionCookie } from './testutils/appSetup'
 import type { Services } from '../services'
+import { adminPreviewSessionCookieName } from '../auth/cookies'
+import { createAuthenticatedUserSession, saveAuthenticatedUserSession } from '../auth/sessionStore'
 
 // `chatbotEnabled` is computed once at import time from the feature flag and the
 // backend credentials, which are unset under test, so index.test.ts only ever
@@ -78,5 +80,41 @@ describe('when the chatbot is live', () => {
       .expect(200)
 
     expect(response.text).toContain('id="chatbot-root"')
+  })
+
+  describe('during admin preview', () => {
+    let cookie: string
+
+    beforeEach(async () => {
+      const session = createAuthenticatedUserSession({
+        userId: 'admin-preview:test-admin',
+        previewedByAdmin: 'test-admin',
+        adminPreviewSubject: { personReference: 'X123456', startedAt: new Date().toISOString() },
+      })
+      await saveAuthenticatedUserSession(session)
+      cookie = `${adminPreviewSessionCookieName}=${session.id}`
+    })
+
+    it('hides the AI assistant link', async () => {
+      const response = await request(app).get('/').set('Cookie', cookie).expect(200)
+      expect(response.text).toContain('href="/appointments"')
+      expect(response.text).not.toContain('href="/chat"')
+    })
+
+    it('redirects direct visits to /chat back to the preview dashboard', async () => {
+      await request(app).get('/chat').set('Cookie', cookie).expect(302).expect('Location', '/')
+      expect(peopleOnProbationService.getName).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['/api/chatbot/chat', { message: 'Hello' }],
+      ['/api/chatbot/chat/feedback', { message_id: 'message-1', feedback_type: 'thumbs_up' }],
+    ])('forbids direct requests to %s', async (path, body) => {
+      await request(app)
+        .post(path)
+        .set('Cookie', cookie)
+        .send(body)
+        .expect(403, { error: 'AI assistant is unavailable during admin preview' })
+    })
   })
 })
