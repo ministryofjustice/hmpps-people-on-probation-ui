@@ -46,11 +46,6 @@ function env(overrides: Partial<DeviceEnvironment> = {}): DeviceEnvironment {
   return {
     userAgent: IPHONE_UA,
     maxTouchPoints: 5,
-    screenWidth: 390,
-    screenHeight: 844,
-    pixelRatio: 3,
-    viewportWidth: 390,
-    viewportHeight: 664,
     ...overrides,
   }
 }
@@ -61,13 +56,6 @@ describe('buildDeviceInfo', () => {
       os: { name: 'iOS', version: '17' },
       browser: { name: 'Safari', version: '17' },
       deviceModel: 'iPhone',
-      screenWidth: 390,
-      screenHeight: 844,
-      pixelRatio: 3,
-      viewportWidth: 390,
-      viewportHeight: 664,
-      connectionType: undefined,
-      saveData: undefined,
     })
   })
 
@@ -229,17 +217,6 @@ describe('buildDeviceInfo', () => {
       expect(info.os).toEqual({ name: 'ChromeOS', version: '16093' })
     },
   )
-
-  it('passes through the Chromium-only network signals', () => {
-    expect(buildDeviceInfo(env({ connectionType: '3g', saveData: true }))).toMatchObject({
-      connectionType: '3g',
-      saveData: true,
-    })
-  })
-
-  it('rounds the pixel ratio that browser zoom produces', () => {
-    expect(buildDeviceInfo(env({ pixelRatio: 1.100000023841858 })).pixelRatio).toBe(1.1)
-  })
 
   it('leaves OS, browser and model empty for a missing user agent', () => {
     const info = buildDeviceInfo(env({ userAgent: undefined, maxTouchPoints: 0 }))

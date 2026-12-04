@@ -81,6 +81,44 @@ The app will be available at [http://localhost:3000](http://localhost:3000).
 
 ## Environment variables
 
+### Service metrics
+
+The admin-only dashboard is at `/admin/metrics`, protected by the same access
+guard as admin search. Enable it with `FEATURE_METRICS_DASHBOARD=true` and
+`FEATURE_ADMIN_PREVIEW=true`. Metrics are enabled in dev only by default.
+For local data, run the People on Probation API on port 8080 and use its
+`scripts/local/seed-metrics-data.sh` script. The dashboard reads six metrics
+endpoints using the system token; a failed endpoint leaves other sections available.
+
+The month filter defaults to the last 12 calendar months, including the current
+month, and accepts at most 12 months. Dates and generated times use Europe/London.
+The Pages tab links to a CSV download of every signed-in page view in the selected date range
+(CRN, date, time, page name, time on page and page path). Page names come from
+`server/utils/pageNames.ts`, and each download sends an `ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED` audit event.
+If the API repeats a pagination cursor or returns an empty batch with a next cursor, the download fails
+instead of looping indefinitely or silently completing an incomplete CSV.
+Device breakdowns count anonymous sign-ins, not people.
+Monthly tables show one bar chart per figure by default, with a Chart/Table toggle. Charts are
+server-rendered SVG (`server/utils/metricsCharts.ts`), so they need no JavaScript or chart library.
+A Small/Large control shows charts several per row or one per row, and each chart has a Download chart (SVG)
+link that saves it as a standalone image with its heading and month range.
+The Pages tab charts monthly views and unique users for each of the top 10 pages. The API only returns
+each month's top 10, so a page outside that month's top 10 shows as "–" (not available) rather than 0.
+
+Each count in the Logins and Invites summaries links to
+`/admin/metrics/records/:list`, which lists the individual people or invites
+behind that number for the same month range, 20 per page. Each list can also
+show records from all time (`allTime=true`), still paginated. Rows include the
+CRN, who sent the invite, key dates, logins for users, reminders sent, whether
+probation office details have been added for the practitioner who sent the
+invite, and whether a court order has been uploaded for the person. Opening a
+list sends an `ADMIN_METRICS_RECORDS_VIEWED` audit event.
+
+Record user-facing production launches in [RELEASE_NOTES.md](./RELEASE_NOTES.md),
+including the date a feature flag was enabled rather than just its merge date.
+The file is loaded and validated on the first dashboard request, then cached and displayed alongside monthly usage.
+Missing or malformed release notes fail that request, not application startup; with the metrics flag off the file is not read.
+
 All variables are configured in `.env` (copy from `.env.example`). The key ones are:
 
 | Variable | Description | Default |
@@ -165,6 +203,7 @@ Authentication audit events are emitted once GOV.UK One Login has identified the
 | `ADMIN_PREVIEW_STARTED` | A CRN search succeeded and a preview session was created | CRN |
 | `ADMIN_PREVIEW_ENDED` | An admin ended an active preview session | CRN |
 | `ADMIN_DOCUMENT_UPLOADED` | An admin confirmed a document upload for a CRN (see [Documents](#documents)) | CRN |
+| `ADMIN_METRICS_RECORDS_VIEWED` | An admin opened a service metrics record list (see [Service metrics](#service-metrics)) | Absent (details hold the list, range, page and record count) |
 
 Pre-identity failures, such as a missing One Login transaction cookie or state mismatch, are logged by the app but are not sent as audit events because the service cannot reliably identify `who` performed the action.
 
@@ -227,36 +266,37 @@ If you hit HMPPS Auth's own "Access denied" page mid-flow despite following the 
 
 ## Analytics device details
 
-Every `page_viewed` analytics event records the person's device in `properties`. This shows what devices people use and how old they are. The values are worked out in the browser by `assets/js/lib/analytics/deviceInfo.ts`:
+Device details are counted anonymously once per successful sign-in, on `login_succeeded` or, for a new user's first sign-in, `registration_succeeded`. The server works them out from the headers of the One Login callback request (`/sign-in/callback`), so nothing is stored in the browser or in a session before sign-in, and the browser never collects or sends device details. Signed-out pages don't load the analytics script. Other registration events, session events and browser events never carry device details, and the analytics proxy strips any device fields a client sends.
 
-- Chrome, Edge and Samsung Internet give the real OS version and device model through Client Hints (`navigator.userAgentData.getHighEntropyValues`).
-- Other browsers fall back to the user-agent string.
+The values are worked out in `server/utils/analyticsDevice.ts` and `server/utils/deviceInfo.ts`:
+
+- Chrome, Edge and Samsung Internet give the real OS version and device model through the `Sec-CH-UA-Platform`, `Sec-CH-UA-Platform-Version` and `Sec-CH-UA-Model` Client Hints headers. Every response sends `Accept-CH: Sec-CH-UA-Platform-Version, Sec-CH-UA-Model` so Chromium includes them on later requests to the service, including the callback.
+- Other browsers, or a Chromium browser that hasn't received `Accept-CH` yet, fall back to the user-agent string.
 
 ```json
 {
   "os": { "name": "Android", "version": "14" },
-  "browser": { "name": "Chrome", "version": "130" },
-  "deviceModel": "Pixel 7a",
-  "screenWidth": 412, "screenHeight": 915, "pixelRatio": 2.63,
-  "viewportWidth": 412, "viewportHeight": 780,
-  "connectionType": "4g", "saveData": false
+  "browser": { "name": "Chrome" },
+  "deviceModel": "Pixel 7a"
 }
 ```
 
-When a value isn't known, it's left out of the event rather than sent as `null`. `deviceType` is a separate top-level field on every event.
+When a value isn't known, it's left out rather than sent as `null`. `deviceType` is an optional top-level field on `login_succeeded` and `registration_succeeded` only (`desktop`, `tablet`, `mobile` or `unknown`). Without a user-agent, `deviceType` is `unknown` and the other fields are left out. OS and browser names and device models are capped at 100 characters; OS versions at 50. Browser versions, screen/viewport dimensions and connection details are not sent.
 
-### What is recorded for each device
+### Browser detection capabilities
+
+The table describes what's detected. Only the browser **name**, never its version, is sent with the sign-in.
 
 | Scenario | `deviceType` | `os` | `browser` | `deviceModel` |
 |---|---|---|---|---|
 | iPhone, Safari, iOS 18 or earlier | `mobile` | `iOS` with version | `Safari` with version | `iPhone` |
 | iPhone, Safari 26 or later | `mobile` | `iOS` with version, taken from Safari's version | `Safari` with version | `iPhone` |
 | iPhone, Chrome, Firefox or Edge | `mobile` | `iOS` with real version | `Chrome` / `Firefox` / `Edge` with version | `iPhone` |
-| iPad, default desktop mode (sends a Mac user-agent) | `tablet` | `iPadOS`, no version | `Safari` with version | `iPad` |
+| iPad, default desktop mode (sends a Mac user-agent) | `desktop` | `macOS`, no version | `Safari` with version | none |
 | iPad with an iPad user-agent, iPadOS 18 or earlier | `tablet` | `iPadOS` with version | `Safari` with version | `iPad` |
 | iPad with an iPad user-agent, Safari 26 or later | `tablet` | `iPadOS` with version, taken from Safari's version | `Safari` with version | `iPad` |
 | Android phone, Chrome, Edge or Samsung Internet | `mobile` | `Android` with real version | browser with version | real model, e.g. `Pixel 7a` |
-| Android phone, Chrome, when Client Hints fail | `mobile` | `Android`, no version | `Chrome` with version | none |
+| Android phone, Chrome, without Client Hints | `mobile` | `Android`, no version | `Chrome` with version | none |
 | Android, browser with a full user-agent (e.g. older Samsung Internet) | `mobile` | `Android` with version | browser with version | model from the user-agent, e.g. `SM-A146B` |
 | Android, in-app browser (Android WebView, e.g. a link opened from an email or messaging app) | `mobile` | `Android` with version | `Android WebView` with Chrome version | model from the user-agent, e.g. `SM-G960F` |
 | Android phone, Firefox | `mobile` | `Android` with version | `Firefox` with version | none |
@@ -265,18 +305,13 @@ When a value isn't known, it's left out of the event rather than sent as `null`.
 | Windows, Firefox | `desktop` | `Windows`, no version | `Firefox` with version | none |
 | Mac, Chrome or Edge | `desktop` | `macOS` with real version | browser with version | none |
 | Mac, Safari or Firefox | `desktop` | `macOS`, no version | browser with version | none |
-| Chromebook | `desktop` | `ChromeOS` with the build's major number (no version if Client Hints fail) | `Chrome` with version | none |
+| Chromebook | `desktop` | `ChromeOS` with the build's major number (no version without Client Hints) | `Chrome` with version | none |
 | Linux | `desktop` | `Linux`, no version | browser with version | none |
 | No user-agent | `unknown` | left out | left out | left out |
 
 All versions are major versions only, for example `17` rather than `17.4`.
 
-Every scenario also records:
-
-- `screenWidth`, `screenHeight` and `pixelRatio`.
-- `viewportWidth` and `viewportHeight`.
-- `referrerPath`, but only when the person came from another page of this service.
-- `connectionType` and `saveData`, but only in Chrome, Edge, Samsung Internet and Opera. They're never recorded on Safari or Firefox, so no iPhone or iPad records them.
+Ordinary page views still record `referrerPath` when the person came from another page of this service.
 
 ### Why some values are missing
 
@@ -289,8 +324,8 @@ Every scenario also records:
   - a real iOS 18 device always sends Safari `Version/18`, so it keeps 18.
 - **iPhone and iPad models:** Apple doesn't expose the exact model to websites, so only the family is recorded (`iPhone` or `iPad`).
 - **Chrome, Firefox and Edge on iOS** aren't frozen. They send their own user-agent with the real iOS version, e.g. `OS 27_1`.
-- **iPads in desktop mode** are told apart from Macs by their touch screen (`navigator.maxTouchPoints > 1`).
-- **Events sent by the server** (sign-in, registration, `session_started`) record `deviceType: "unknown"` and no device details.
+- **iPads in desktop mode** send a Mac user-agent. Only the browser's touch-point count tells them apart from a Mac, and that isn't sent in request headers, so they're recorded as a Mac.
+- **No Client Hints:** Safari and Firefox never send them, and Chromium only sends the OS version and model after a response from the service has asked for them. The values then come from the user-agent alone.
 
 ## Documents
 

@@ -28,6 +28,8 @@ export declare global {
       // signed-in admin's HMPPS Auth identity. Never used to derive a CRN or
       // gate any citizen-facing route.
       adminUser?: User
+      // True for every /admin request, signed in or not. Set by setUpAdminAuthentication.ts.
+      adminArea?: boolean
     }
   }
 }

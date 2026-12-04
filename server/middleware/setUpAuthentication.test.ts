@@ -6,7 +6,10 @@ import buildOneLoginAuthorizeUrl from '../auth/oneLoginAuthorize'
 import { getOneLoginPublicJwk } from '../auth/oneLoginKeys'
 import { getPeopleOnProbationService } from '../services/peopleOnProbationService'
 import { trackServerAnalyticsEvent } from '../services/analyticsService'
-import { appSessionCookieName } from '../auth/cookies'
+import { appSessionCookieName, oneLoginTransactionCookieName } from '../auth/cookies'
+import { authenticateOneLoginCallback } from '../auth/oneLoginToken'
+import { createOneLoginTransaction, saveOneLoginTransaction } from '../auth/loginTransactionStore'
+import setUpWebSession from './setUpWebSession'
 import {
   createAuthenticatedUserSession,
   saveAuthenticatedUserSession,
@@ -86,6 +89,7 @@ describe('setUpAuthentication', () => {
   function buildApp() {
     const app = express()
     app.use(cookieParser())
+    app.use(setUpWebSession())
     app.use((_req, res, next) => {
       res.render = (_view: string) => res.send('ok')
       next()
@@ -93,6 +97,105 @@ describe('setUpAuthentication', () => {
     app.use(setUpAuthentication())
     return app
   }
+
+  describe('GET /sign-in/callback device analytics', () => {
+    const androidChrome = {
+      'User-Agent':
+        'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36',
+      'Sec-CH-UA-Platform': '"Android"',
+      'Sec-CH-UA-Platform-Version': '"16.0.0"',
+      'Sec-CH-UA-Model': '"Pixel 9"',
+    }
+    const androidDevice = {
+      deviceType: 'mobile',
+      properties: {
+        registeredUserStatus: 'ACTIVE',
+        os: { name: 'Android', version: '16' },
+        deviceModel: 'Pixel 9',
+        browser: { name: 'Chrome' },
+      },
+    }
+
+    beforeEach(() => {
+      jest.mocked(authenticateOneLoginCallback).mockResolvedValue({
+        userId: 'one-login-user',
+        idToken: 'id-token',
+        email: 'user@example.com',
+        phoneNumber: undefined,
+        displayName: undefined,
+      })
+      const registeredUser = { id: 'registered-user-id', personReference: 'X123456', status: 'ACTIVE' }
+      mockedGetPeopleOnProbationService.mockReturnValue({
+        getCurrentRegisteredUser: jest.fn().mockResolvedValue(registeredUser),
+        completeOneLoginRegistration: jest.fn().mockResolvedValue(registeredUser),
+      } as unknown as ReturnType<typeof getPeopleOnProbationService>)
+    })
+
+    async function signIn(headers: Record<string, string>, inviteToken?: string) {
+      const transaction = createOneLoginTransaction(undefined, inviteToken)
+      await saveOneLoginTransaction(transaction)
+      const response = await request(buildApp())
+        .get('/sign-in/callback')
+        .query({ code: 'code', state: transaction.state })
+        .set({ ...headers, Cookie: `${oneLoginTransactionCookieName}=${transaction.id}` })
+        .expect(302)
+      return { transaction, response }
+    }
+
+    it('attaches device details from the request headers to login_succeeded only', async () => {
+      const { transaction } = await signIn(androidChrome)
+
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
+        eventName: 'login_succeeded',
+        sessionId: transaction.id,
+        pagePath: '/sign-in/callback',
+        userId: 'registered-user-id',
+        ...androidDevice,
+      })
+      const sessionStart = mockedTrackServerAnalyticsEvent.mock.calls
+        .map(([event]) => event)
+        .find(event => event.eventName === 'session_started')
+      expect(sessionStart).not.toHaveProperty('deviceType')
+      expect(sessionStart.properties).toBeUndefined()
+    })
+
+    it('attaches device details from the request headers to registration_succeeded', async () => {
+      const { transaction } = await signIn(androidChrome, 'invite-token')
+
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith({
+        eventName: 'registration_succeeded',
+        sessionId: transaction.id,
+        pagePath: '/sign-in/callback',
+        userId: 'registered-user-id',
+        ...androidDevice,
+      })
+    })
+
+    it('falls back to the user agent when the browser sends no Client Hints', async () => {
+      await signIn({
+        'User-Agent':
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      })
+
+      expect(mockedTrackServerAnalyticsEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          eventName: 'login_succeeded',
+          deviceType: 'mobile',
+          properties: {
+            registeredUserStatus: 'ACTIVE',
+            os: { name: 'iOS', version: '17' },
+            deviceModel: 'iPhone',
+            browser: { name: 'Safari' },
+          },
+        }),
+      )
+    })
+
+    it('never sets a web session cookie during sign-in', async () => {
+      const { response } = await signIn(androidChrome)
+      expect(String(response.headers['set-cookie'])).not.toContain('hmpps-people-on-probation-ui.session=')
+    })
+  })
 
   describe('GET /session-timeout', () => {
     it('renders the session-timeout page when there is no app session cookie', async () => {

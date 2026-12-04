@@ -10,11 +10,8 @@ export function isIpadInDesktopMode(userAgent: string, maxTouchPoints: number | 
 }
 
 /**
- * Heuristic user-agent based device classification. Takes the UA string as
- * a plain argument rather than reading navigator.userAgent itself, so this
- * stays a pure, dependency-free function with no DOM globals — trivial to
- * unit test and safe to reuse from either the browser bundle or a Node
- * test file.
+ * Heuristic user-agent based device classification, kept a pure function so
+ * it's trivial to unit test.
  */
 export function detectDeviceType(userAgent: string | undefined | null, maxTouchPoints?: number): AnalyticsDeviceType {
   if (!userAgent) return 'unknown'

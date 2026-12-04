@@ -9,6 +9,7 @@ import { createAuthenticatedUserSession, saveAuthenticatedUserSession } from '..
 import config from '../config'
 import logger from '../../logger'
 import type { AnalyticsEvent } from '../data/peopleOnProbationApiClient'
+import setUpWebSession from '../middleware/setUpWebSession'
 
 jest.mock('../../logger', () => ({
   warn: jest.fn(),
@@ -29,6 +30,7 @@ function buildApp(): Express {
   const app = express()
   app.use(cookieParser())
   app.use(express.json())
+  app.use(setUpWebSession())
   app.use('/analytics', analyticsRoutes())
   return app
 }
@@ -72,8 +74,58 @@ describe('POST /analytics/events', () => {
 
     await request(app).post('/analytics/events').send(buildEvent()).expect(202)
 
-    expect(postAnalyticsEventMock).toHaveBeenCalledWith({ ...buildEvent(), sessionId: 'unauthenticated' })
+    expect(postAnalyticsEventMock).toHaveBeenCalledWith({
+      ...buildEvent({ deviceType: undefined }),
+      sessionId: 'unauthenticated',
+    })
   })
+
+  it('accepts events without an optional deviceType', async () => {
+    await request(buildApp())
+      .post('/analytics/events')
+      .send(buildEvent({ deviceType: undefined }))
+      .expect(202)
+    expect(postAnalyticsEventMock.mock.calls[0][0]).not.toHaveProperty('deviceType')
+  })
+
+  it('never creates a web session or cookie for a signed-out visitor', async () => {
+    const response = await request(buildApp())
+      .post('/analytics/events')
+      .send(
+        buildEvent({
+          deviceType: 'mobile',
+          properties: { os: { name: 'Android' }, deviceModel: 'Pixel', browser: { name: 'Chrome' } },
+        }),
+      )
+      .expect(202)
+
+    expect(response.headers['set-cookie']).toBeUndefined()
+  })
+
+  it.each(['page_viewed', 'page_exited', 'interaction_clicked', 'login_succeeded'] as const)(
+    'strips device fields even from a client-supplied %s event',
+    async eventName => {
+      await request(buildApp())
+        .post('/analytics/events')
+        .send(
+          buildEvent({
+            eventName,
+            properties: {
+              os: { name: 'Android' },
+              deviceModel: 'Pixel',
+              browser: { name: 'Chrome' },
+              deviceType: 'mobile',
+              screenWidth: 1200,
+              durationSeconds: 42,
+            },
+          }),
+        )
+        .expect(202)
+      const event = postAnalyticsEventMock.mock.calls[0][0]
+      expect(event).not.toHaveProperty('deviceType')
+      expect(event.properties).toEqual({ durationSeconds: 42 })
+    },
+  )
 
   it('acks immediately without calling the API client when analytics is disabled by feature flag', async () => {
     config.features.analytics = false
@@ -211,7 +263,7 @@ describe('POST /analytics/events', () => {
       expect(sentEvent).not.toHaveProperty('crn')
       expect(sentEvent).not.toHaveProperty('email')
       expect(sentEvent).not.toHaveProperty('adminOverride')
-      expect(sentEvent).toEqual({ ...buildEvent(), sessionId: 'unauthenticated' })
+      expect(sentEvent).toEqual({ ...buildEvent({ deviceType: undefined }), sessionId: 'unauthenticated' })
     })
   })
 })

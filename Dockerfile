@@ -59,6 +59,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 COPY --from=build --chown=appuser:appgroup \
         /app/package.json \
         /app/package-lock.json \
+        /app/RELEASE_NOTES.md \
         ./
 
 COPY --from=build --chown=appuser:appgroup \

@@ -4,7 +4,6 @@ function baseContext(overrides: Partial<CreateEventContext> = {}): CreateEventCo
   return {
     generateId: () => 'event-id-1',
     now: () => new Date('2026-07-13T10:30:00.000Z'),
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36',
     pagePath: '/appointments',
     application: 'hmpps-people-on-probation-ui',
     ...overrides,
@@ -12,7 +11,7 @@ function baseContext(overrides: Partial<CreateEventContext> = {}): CreateEventCo
 }
 
 describe('createEvent', () => {
-  it('builds a fully-formed event with device type derived from the user agent', () => {
+  it('builds a fully-formed event without device details', () => {
     const event = createEvent(baseContext(), 'page_viewed')
 
     expect(event).toEqual({
@@ -20,7 +19,6 @@ describe('createEvent', () => {
       eventName: 'page_viewed',
       occurredAt: '2026-07-13T10:30:00.000Z',
       application: 'hmpps-people-on-probation-ui',
-      deviceType: 'desktop',
       pagePath: '/appointments',
       properties: undefined,
     })
@@ -43,18 +41,6 @@ describe('createEvent', () => {
 
     expect(event.eventName).toBe('interaction_clicked')
     expect(event.properties).toEqual({ elementId: 'add_to_calendar' })
-  })
-
-  it('classifies device type from the injected user agent', () => {
-    const event = createEvent(
-      baseContext({
-        userAgent:
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
-      }),
-      'page_viewed',
-    )
-
-    expect(event.deviceType).toBe('mobile')
   })
 
   it('never includes a userId field', () => {

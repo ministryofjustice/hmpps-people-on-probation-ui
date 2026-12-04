@@ -4,6 +4,7 @@ import logger from '../../logger'
 import { postAnalyticsEvent, type AnalyticsEvent, type AnalyticsEventName } from '../services/analyticsService'
 import { getAppSessionCookie, getAdminPreviewSessionCookie } from '../auth/cookies'
 import { getAuthenticatedUserSession } from '../auth/sessionStore'
+import { withoutDeviceProperties } from '../utils/analyticsDevice'
 
 // The client never sends sessionId — the server is the only party that can
 // resolve the real authenticated session (the cookie is httpOnly) or be
@@ -35,7 +36,6 @@ function isValidEvent(value: unknown): value is IncomingAnalyticsEvent {
     isValidEventName(event.eventName) &&
     typeof event.occurredAt === 'string' &&
     typeof event.application === 'string' &&
-    typeof event.deviceType === 'string' &&
     typeof event.pagePath === 'string'
   )
 }
@@ -99,9 +99,8 @@ export default function analyticsRoutes(): Router {
       eventName: event.eventName,
       occurredAt: event.occurredAt,
       application: event.application,
-      deviceType: event.deviceType,
       pagePath: event.pagePath,
-      properties: event.properties,
+      properties: withoutDeviceProperties(event.properties),
       sessionId: session?.id ?? 'unauthenticated',
       ...(userId ? { userId } : {}),
     }

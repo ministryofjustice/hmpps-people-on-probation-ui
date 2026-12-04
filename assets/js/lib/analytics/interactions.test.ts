@@ -63,6 +63,84 @@ describe('resolveInteractionElementId', () => {
   })
 })
 
+describe('resolveInteractionElementId automatic link ids', () => {
+  const NAV = '.govuk-service-navigation, .govuk-header'
+  const FOOTER = '.govuk-footer'
+  const TABS = '.moj-sub-navigation, .govuk-tabs'
+
+  function linkTarget(href: string, ...containers: (string | undefined)[]): Element {
+    const link = { getAttribute: (name: string) => (name === 'href' ? href : null) }
+    return {
+      closest: (selector: string) => {
+        if (selector === 'a[href]') return link
+        if (containers.includes(selector)) return {}
+        return null
+      },
+    } as unknown as Element
+  }
+
+  it.each([
+    ['/appointments', NAV, 'nav_appointments'],
+    ['/', NAV, 'nav_home'],
+    ['/privacy', FOOTER, 'footer_privacy'],
+    ['/appointments?tab=past', TABS, 'tab_appointments_past'],
+    ['#current-goals', TABS, 'tab_current_goals'],
+    ['/your-probation/standard-conditions', undefined, 'link_your_probation_standard_conditions'],
+    ['/documents/3f2a1b4c-0000-4000-8000-000000000000', undefined, 'link_documents_id'],
+    ['/appointments/X123456?token=secret', undefined, 'link_appointments_id'],
+    ['#main-content', undefined, 'link_anchor_main_content'],
+    ['#', undefined, 'link_anchor_top'],
+    ['mailto:someone@example.com', undefined, 'link_email'],
+    ['tel:01234567890', undefined, 'link_phone'],
+    ['https://www.google.com/maps/search/?query=1+High+Street', undefined, 'link_external_google_com'],
+    ['sms:07700900000', undefined, 'link_other'],
+  ])('maps %s to a privacy-safe id', (href, container, expected) => {
+    expect(resolveInteractionElementId(linkTarget(href, container))).toBe(expected)
+  })
+
+  it.each([
+    ['/appointments?tab=past&page=3', '.govuk-pagination__next', 'pagination_appointments_past_next'],
+    ['/appointments?tab=past&page=1', '.govuk-pagination__prev', 'pagination_appointments_past_previous'],
+    ['/appointments?tab=past&page=2', '.govuk-pagination__item', 'pagination_appointments_past_page'],
+    ['/appointments?tab=upcoming&page=7', '.govuk-pagination__item', 'pagination_appointments_upcoming_page'],
+  ])('names pagination link %s by position, not page number', (href, position, expected) => {
+    expect(resolveInteractionElementId(linkTarget(href, '.govuk-pagination', position))).toBe(expected)
+  })
+
+  it('keeps the pagination position when capping long ids', () => {
+    const target = linkTarget(`/${'a'.repeat(100)}`, '.govuk-pagination', '.govuk-pagination__next')
+    const id = resolveInteractionElementId(target)
+    expect(id).toHaveLength(60)
+    expect(id).toMatch(/_next$/)
+  })
+
+  it('caps generated ids at 60 characters', () => {
+    const id = resolveInteractionElementId(linkTarget(`/${'a'.repeat(100)}`))
+    expect(id).toHaveLength(60)
+  })
+
+  it('prefers an explicit data-tracking-id over the automatic id', () => {
+    const target = {
+      closest: (selector: string) => {
+        if (selector === '[data-tracking-id]') return { dataset: { trackingId: 'documents_view' } }
+        if (selector === 'a[href]') return { getAttribute: () => '/documents/123' }
+        return null
+      },
+    } as unknown as Element
+
+    expect(resolveInteractionElementId(target)).toBe('documents_view')
+  })
+
+  it('does not track other links inside the chatbot widget', () => {
+    const target = {
+      closest: (selector: string) =>
+        selector === '#chatbot-root' || selector === 'a[href]' ? { getAttribute: () => '/' } : null,
+    } as unknown as Element
+
+    expect(resolveInteractionElementId(target)).toBeUndefined()
+  })
+})
+
 describe('isDetailsToggleClick', () => {
   // isDetailsToggleClick chains two closest() calls (summary, then details
   // from that summary), so - unlike fakeElement above - the fake returned

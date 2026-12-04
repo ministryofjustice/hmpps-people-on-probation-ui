@@ -16,6 +16,8 @@ export enum AuditAction {
   ADMIN_PREVIEW_STARTED = 'ADMIN_PREVIEW_STARTED',
   ADMIN_PREVIEW_ENDED = 'ADMIN_PREVIEW_ENDED',
   ADMIN_DOCUMENT_UPLOADED = 'ADMIN_DOCUMENT_UPLOADED',
+  ADMIN_METRICS_RECORDS_VIEWED = 'ADMIN_METRICS_RECORDS_VIEWED',
+  ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED = 'ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED',
 }
 
 export interface AuditEvent {
@@ -141,5 +143,16 @@ export default class AuditService {
       action: AuditAction.ADMIN_DOCUMENT_UPLOADED,
       subjectType: 'CRN',
     })
+  }
+
+  // Admin metrics record lists (server/routes/adminMetrics.ts) — who is the
+  // admin's own HMPPS Auth username; details say which list and page of CRNs
+  // was shown.
+  async logAdminMetricsRecordsViewed(eventDetails: Omit<AuditEvent, 'action'>) {
+    await this.logAuditEvent({ ...eventDetails, action: AuditAction.ADMIN_METRICS_RECORDS_VIEWED })
+  }
+
+  async logAdminMetricsPageViewsDownloaded(eventDetails: Omit<AuditEvent, 'action'>) {
+    await this.logAuditEvent({ ...eventDetails, action: AuditAction.ADMIN_METRICS_PAGE_VIEWS_DOWNLOADED })
   }
 }
